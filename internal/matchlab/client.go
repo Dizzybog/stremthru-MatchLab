@@ -268,12 +268,26 @@ var Default = func() *Client {
 
 func Enabled() bool { return Default != nil }
 
+// ErrPermanent marks a failure that repeating the same request cannot fix:
+// the title is rejected, MatchLab answers 4xx, or its answer is invalid.
+var ErrPermanent = errors.New("permanent MatchLab failure")
+
+type permanentError struct{ err error }
+
+func (e permanentError) Error() string   { return e.err.Error() }
+func (e permanentError) Unwrap() []error { return []error{e.err, ErrPermanent} }
+
+func permanent(err error) error { return permanentError{err} }
+
+// IsPermanent reports whether err cannot succeed when retried unchanged.
+func IsPermanent(err error) bool { return errors.Is(err, ErrPermanent) }
+
 func (c *Client) request(ctx context.Context, endpoint, title string, output any) error {
 	if c == nil {
 		return errors.New("MatchLab is not configured")
 	}
 	if !utf8.ValidString(title) || len(title) > 16384 {
-		return errors.New("invalid or oversized MatchLab title")
+		return permanent(errors.New("invalid or oversized MatchLab title"))
 	}
 	select {
 	case c.slots <- struct{}{}:
@@ -299,7 +313,13 @@ func (c *Client) request(ctx context.Context, endpoint, title string, output any
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("MatchLab %s HTTP %d", endpoint, res.StatusCode)
+		err := fmt.Errorf("MatchLab %s HTTP %d", endpoint, res.StatusCode)
+		// Timeouts and rate limits are 4xx too, but pass with time.
+		if res.StatusCode >= 400 && res.StatusCode < 500 &&
+			res.StatusCode != http.StatusRequestTimeout && res.StatusCode != http.StatusTooManyRequests {
+			return permanent(err)
+		}
+		return err
 	}
 	decoder := json.NewDecoder(io.LimitReader(res.Body, 128*1024))
 	if err := decoder.Decode(output); err != nil {
@@ -317,7 +337,10 @@ func (c *Client) Match(ctx context.Context, title string) (Response, error) {
 	if err := c.request(ctx, "/match", title, &result); err != nil {
 		return result, err
 	}
-	return result, result.Validate()
+	if err := result.Validate(); err != nil {
+		return result, permanent(err)
+	}
+	return result, nil
 }
 
 // EpisodeSegment is an individually verified contiguous anime crosswalk.
@@ -366,7 +389,7 @@ func (c *Client) Debug(ctx context.Context, title string) (*DebugMatch, error) {
 	if result.Selected != nil && result.Selected.EpisodeRange != nil {
 		for _, segment := range result.Selected.EpisodeRange.Segments {
 			if !segment.Valid() {
-				return nil, fmt.Errorf("MatchLab debug returned an invalid anime mapping segment")
+				return nil, permanent(errors.New("MatchLab debug returned an invalid anime mapping segment"))
 			}
 		}
 	}
