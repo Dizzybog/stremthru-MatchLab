@@ -1978,6 +1978,8 @@ func ResetMatchLabIdentitiesForNativeMatching(hashes []string) error {
 type MatchLabPendingHash struct {
 	Hash         string
 	FileRevision int64
+	// Retry is set for a hash whose earlier mapping attempt failed.
+	Retry bool
 }
 
 // GetMatchLabPendingHashes returns up to limit hashes to map: retries that
@@ -1996,6 +1998,9 @@ func GetMatchLabPendingHashes(after string, limit int) ([]MatchLabPendingHash, s
 			" AND t_title = parser_input AND parser_version = ? ORDER BY matchlab_retry_at LIMIT ?",
 		matchlab.ParserVersion, limit,
 	)
+	for i := range hashes {
+		hashes[i].Retry = true
+	}
 	if err != nil || len(hashes) >= limit {
 		return hashes, after, err
 	}

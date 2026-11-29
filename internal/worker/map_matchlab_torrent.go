@@ -14,6 +14,7 @@ import (
 
 	"github.com/MunifTanjim/stremthru/internal/anidb"
 	"github.com/MunifTanjim/stremthru/internal/db"
+	"github.com/MunifTanjim/stremthru/internal/logger"
 	"github.com/MunifTanjim/stremthru/internal/matchlab"
 	"github.com/MunifTanjim/stremthru/internal/torrent_info"
 	"github.com/MunifTanjim/stremthru/internal/torrent_stream"
@@ -698,6 +699,28 @@ func matchLabTorrentTimeout(fileCount int) time.Duration {
 	return min(20*time.Minute, 2*time.Minute+extra)
 }
 
+// matchLabRetryDelay spaces out retries of a failed torrent. A failure that
+// cannot change waits as long as a no-match; a pack that keeps running into
+// its deadline waits a day; anything else (network, 5xx) waits longer than
+// the largest per-torrent deadline, so a run never meets its own retries.
+func matchLabRetryDelay(err error) time.Duration {
+	switch {
+	case matchlab.IsPermanent(err):
+		return 7 * 24 * time.Hour
+	case errors.Is(err, context.DeadlineExceeded):
+		return 24 * time.Hour
+	default:
+		return time.Hour
+	}
+}
+
+// matchLabRunContinues decides, after a pass over the queue, whether to start
+// another one. Only never-tried torrents count: retries are picked up by the
+// next scheduled run, so a run ends once no new work arrived during a pass.
+func matchLabRunContinues(freshInPass int) bool {
+	return freshInPass > 0
+}
+
 // The existing map-imdb-torrent worker slot becomes the sole mapping
 // executor. It does not require local IMDb or AniDB datasets to have synced.
 func InitMapMatchLabTorrentWorker(conf *WorkerConfig) *Worker {
@@ -705,84 +728,105 @@ func InitMapMatchLabTorrentWorker(conf *WorkerConfig) *Worker {
 		if err := matchlab.Default.Health(context.Background()); err != nil {
 			return err
 		}
-		// Each pass walks the queue once in hash order. A pass that mapped
-		// something starts another, which picks up torrents queued meanwhile
-		// behind the cursor; the run ends after a pass that found nothing.
-		after, processedInPass := "", 0
-		for {
-			db.WaitForMaintenance()
-			pending, next, err := torrent_info.GetMatchLabPendingHashes(after, 200)
-			if err != nil {
-				return err
-			}
-			if len(pending) == 0 {
-				if after == "" || processedInPass == 0 {
-					return nil
-				}
-				after, processedInPass = "", 0
-				continue
-			}
-			after = next
-			hashes := make([]string, len(pending))
-			for i, entry := range pending {
-				hashes[i] = entry.Hash
-			}
-			tInfos, err := torrent_info.GetByHashes(hashes)
-			if err != nil {
-				return err
-			}
-			allFiles, err := torrent_stream.GetFilesByHashes(hashes)
-			if err != nil {
-				return err
-			}
-			// Parallelism is deliberately capped below the HTTP client's own
-			// in-flight request limit. Work stays bounded even for large packs.
-			sem := make(chan struct{}, 4)
-			var wg sync.WaitGroup
-			var mutex sync.Mutex
-			var errs []error
-			for _, entry := range pending {
-				hash := entry.Hash
-				t, ok := tInfos[hash]
-				if !ok || !t.IsParsed() {
-					continue
-				}
-				processedInPass++
-				wg.Add(1)
-				sem <- struct{}{}
-				go func(hash string, t torrent_info.TorrentInfo, files torrent_stream.Files, revision int64) {
-					defer wg.Done()
-					defer func() { <-sem }()
-					// A deadline bounds all requests of a torrent, not each
-					// API call independently.
-					ctx, cancel := context.WithTimeout(context.Background(), matchLabTorrentTimeout(len(files)))
-					defer cancel()
-					if err := doMatchLabTorrent(ctx, t, files, revision); err != nil {
-						// A poison torrent or one enormous pack must not
-						// permanently starve the other pending hashes.
-						retryErr := torrent_info.RetryMatchLabHash(hash, revision, 5*time.Minute)
-						mutex.Lock()
-						errs = append(errs, fmt.Errorf("%s: %w", hash, err))
-						if retryErr != nil {
-							errs = append(errs, fmt.Errorf("%s: schedule retry: %w", hash, retryErr))
-						}
-						mutex.Unlock()
-					}
-				}(hash, t, allFiles[hash], entry.FileRevision)
-			}
-			wg.Wait()
-			if len(errs) > 0 {
-				w.Log.Warn("MatchLab deferred failed torrent mappings",
-					"failures", len(errs), "total", len(hashes), "error", errors.Join(errs...))
-				// Continue past isolated bad torrents, but halt a systemic
-				// outage before bombarding the external service.
-				if len(errs)*3 >= len(hashes) {
-					return errors.Join(errs...)
-				}
-			}
-			w.Log.Info("processed torrents through MatchLab",
-				"count", len(hashes), "failures", len(errs))
-		}
+		return runMatchLabQueue(w.Log)
 	}
 	return NewWorker(conf)
+}
+
+// runMatchLabQueue maps pending torrents until the queue has no new work.
+func runMatchLabQueue(log *logger.Logger) error {
+	// Each pass walks the queue once in hash order. A pass that mapped a
+	// new torrent starts another, which picks up torrents queued meanwhile
+	// behind the cursor; the run ends after a pass without new torrents.
+	// A hash is tried at most once per run, so a torrent whose result
+	// cannot be saved never keeps the run alive.
+	after, freshInPass := "", 0
+	tried := map[string]struct{}{}
+	for {
+		db.WaitForMaintenance()
+		pending, next, err := torrent_info.GetMatchLabPendingHashes(after, 200)
+		if err != nil {
+			return err
+		}
+		cursorMoved := next != after
+		after = next
+		batch := pending[:0]
+		for _, entry := range pending {
+			if _, seen := tried[entry.Hash]; !seen {
+				batch = append(batch, entry)
+			}
+		}
+		if len(batch) == 0 {
+			if cursorMoved {
+				continue
+			}
+			if after == "" || !matchLabRunContinues(freshInPass) {
+				return nil
+			}
+			after, freshInPass = "", 0
+			continue
+		}
+		hashes := make([]string, len(batch))
+		for i, entry := range batch {
+			hashes[i] = entry.Hash
+			tried[entry.Hash] = struct{}{}
+		}
+		tInfos, err := torrent_info.GetByHashes(hashes)
+		if err != nil {
+			return err
+		}
+		allFiles, err := torrent_stream.GetFilesByHashes(hashes)
+		if err != nil {
+			return err
+		}
+		// Parallelism is deliberately capped below the HTTP client's own
+		// in-flight request limit. Work stays bounded even for large packs.
+		sem := make(chan struct{}, 4)
+		var wg sync.WaitGroup
+		var mutex sync.Mutex
+		var errs []error
+		for _, entry := range batch {
+			hash := entry.Hash
+			t, ok := tInfos[hash]
+			if !ok || !t.IsParsed() {
+				continue
+			}
+			if !entry.Retry {
+				freshInPass++
+			}
+			wg.Add(1)
+			sem <- struct{}{}
+			go func(hash string, t torrent_info.TorrentInfo, files torrent_stream.Files, revision int64) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				// A deadline bounds all requests of a torrent, not each
+				// API call independently.
+				ctx, cancel := context.WithTimeout(context.Background(), matchLabTorrentTimeout(len(files)))
+				defer cancel()
+				if err := doMatchLabTorrent(ctx, t, files, revision); err != nil {
+					// A poison torrent or one enormous pack must not
+					// permanently starve the other pending hashes.
+					retryErr := torrent_info.RetryMatchLabHash(hash, revision, matchLabRetryDelay(err))
+					mutex.Lock()
+					errs = append(errs, fmt.Errorf("%s: %w", hash, err))
+					if retryErr != nil {
+						errs = append(errs, fmt.Errorf("%s: schedule retry: %w", hash, retryErr))
+					}
+					mutex.Unlock()
+				}
+			}(hash, t, allFiles[hash], entry.FileRevision)
+		}
+		wg.Wait()
+		if len(errs) > 0 {
+			log.Warn("MatchLab deferred failed torrent mappings",
+				"failures", len(errs), "total", len(hashes), "error", errors.Join(errs...))
+			// Continue past isolated bad torrents, but halt a systemic
+			// outage before bombarding the external service.
+			if len(errs)*3 >= len(hashes) {
+				return errors.Join(errs...)
+			}
+		}
+		log.Info("processed torrents through MatchLab",
+			"count", len(hashes), "failures", len(errs))
+	}
 }

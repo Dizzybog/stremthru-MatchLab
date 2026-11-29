@@ -133,3 +133,36 @@ func TestRejectUnsafeBaseURLs(t *testing.T) {
 		}
 	}
 }
+
+func TestPermanentFailuresAreMarked(t *testing.T) {
+	status := http.StatusOK
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if status != http.StatusOK {
+			w.WriteHeader(status)
+			return
+		}
+		fmt.Fprint(w, `{"sid_start":"not-an-id","sid_end":null,"asid_start":null,"asid_end":null}`)
+	}))
+	defer server.Close()
+	client, err := NewClient(server.URL, 2*time.Second, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for code, want := range map[int]bool{
+		http.StatusBadRequest:          true,
+		http.StatusUnprocessableEntity: true,
+		http.StatusRequestTimeout:      false,
+		http.StatusTooManyRequests:     false,
+		http.StatusServiceUnavailable:  false,
+		http.StatusOK:                  true, // an invalid SID in the answer
+	} {
+		status = code
+		_, err := client.Match(context.Background(), "Some Title")
+		if err == nil || IsPermanent(err) != want {
+			t.Fatalf("HTTP %d: err=%v permanent=%v, want permanent=%v", code, err, IsPermanent(err), want)
+		}
+	}
+	if _, err := client.Match(context.Background(), "bad \xff title"); !IsPermanent(err) {
+		t.Fatalf("invalid UTF-8 title: %v", err)
+	}
+}
