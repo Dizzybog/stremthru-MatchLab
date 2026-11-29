@@ -1,10 +1,16 @@
 -- +goose NO TRANSACTION
--- The pending-fresh index's predicate included t_title = parser_input. On
--- some databases Postgres cannot prove that predicate from the queue query
--- (the query shows t_title = (parser_input)::text), so it never uses the
--- index and walks the whole table instead. A predicate of IS NULL tests is
--- always provable; t_title = parser_input stays in the query as a filter on
--- the few unmapped rows. CONCURRENTLY keeps the table writable meanwhile.
+-- The MatchLab mapping queue indexes, in their final form. This migration
+-- replaces the earlier index migrations (20261123190000, 20261129120000) and
+-- brings a database from any of their states to the same result:
+--
+-- * Predicates use IS NULL tests only. Postgres must prove a partial index's
+--   predicate from the query; with t_title = parser_input in it, some
+--   databases never used the index and walked the whole table instead.
+--   t_title = parser_input stays in the queue query as a filter.
+-- * No full (parser_version, hash) index: it let Postgres walk every parsed
+--   torrent in hash order to find the few pending ones.
+--
+-- CONCURRENTLY keeps the table writable while a large table is indexed.
 
 -- +goose Up
 
@@ -32,14 +38,14 @@ $$;
 
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_torrent_info_matchlab_pending_unmapped ON torrent_info (parser_version, hash)
   WHERE matchlab_mapped_at IS NULL AND matchlab_retry_at IS NULL;
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_torrent_info_matchlab_pending_retry ON torrent_info (parser_version, matchlab_retry_at)
+  WHERE matchlab_mapped_at IS NULL AND matchlab_retry_at IS NOT NULL;
 
--- Superseded queue indexes: the pending-fresh index this replaces, and the
--- earlier ones in case a database still has them.
+-- Queue indexes of the earlier migrations, where a database still has them.
 DROP INDEX CONCURRENTLY IF EXISTS idx_torrent_info_matchlab_pending_fresh;
 DROP INDEX CONCURRENTLY IF EXISTS idx_torrent_info_matchlab_pending;
 DROP INDEX CONCURRENTLY IF EXISTS idx_torrent_info_matchlab_parser_version;
 
 -- +goose Down
-CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_torrent_info_matchlab_pending_fresh ON torrent_info (parser_version, hash)
-  WHERE matchlab_mapped_at IS NULL AND matchlab_retry_at IS NULL AND t_title = parser_input;
+DROP INDEX CONCURRENTLY IF EXISTS idx_torrent_info_matchlab_pending_retry;
 DROP INDEX CONCURRENTLY IF EXISTS idx_torrent_info_matchlab_pending_unmapped;
