@@ -237,15 +237,42 @@ func BeginMaintenance() (*Tx, error) {
 	return beginWithGate(maintenanceWriteGate.Unlock)
 }
 
-// BeginAdvisoryLock is only for PostgreSQL advisory lock handles. The lock
+// AdvisoryLockConn pins one pooled connection for a PostgreSQL session-level
+// advisory lock, without opening a transaction. The lock lives as long as the
+// session; a transaction held open for it (possibly for a whole worker run)
+// would block CREATE/REINDEX INDEX CONCURRENTLY, which waits for every open
+// transaction, and thus also schema migrations run under the migration lock.
+type AdvisoryLockConn struct {
+	conn *sql.Conn
+}
+
+func (c *AdvisoryLockConn) Exec(query string, args ...any) (sql.Result, error) {
+	return c.conn.ExecContext(context.Background(), adaptQuery(query), args...)
+}
+
+func (c *AdvisoryLockConn) Query(query string, args ...any) (*sql.Rows, error) {
+	return c.conn.QueryContext(context.Background(), adaptQuery(query), args...)
+}
+
+func (c *AdvisoryLockConn) QueryRow(query string, args ...any) *sql.Row {
+	return c.conn.QueryRowContext(context.Background(), adaptQuery(query), args...)
+}
+
+// Close returns the connection to the pool. Call it only when the session
+// holds none of the handle's advisory locks.
+func (c *AdvisoryLockConn) Close() error {
+	return c.conn.Close()
+}
+
+// OpenAdvisoryLockConn is only for PostgreSQL advisory lock handles. The lock
 // itself is not a content writer and may outlive the entire reset; taking the
 // shared maintenance gate here would deadlock BeginMaintenance.
-func BeginAdvisoryLock() (*Tx, error) {
-	tx, err := db.Begin()
+func OpenAdvisoryLockConn() (*AdvisoryLockConn, error) {
+	conn, err := db.Conn(context.Background())
 	if err != nil {
 		return nil, err
 	}
-	return &Tx{tx: tx, exec: getExec(tx)}, nil
+	return &AdvisoryLockConn{conn: conn}, nil
 }
 
 func Ping() {
