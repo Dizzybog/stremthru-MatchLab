@@ -1988,8 +1988,10 @@ type MatchLabPendingHash struct {
 // for every batch would walk again past every pending row that sorts before
 // the eligible ones.
 //
-// Each half has its own partial index, so rows waiting for a future retry
-// and rows already mapped are never scanned.
+// Each half has its own partial index (pending_unmapped, pending_retry), so
+// rows waiting for a future retry and rows already mapped are never scanned.
+// Both index predicates are IS NULL tests only: Postgres must be able to
+// prove them from the query, or it walks the whole table.
 func GetMatchLabPendingHashes(after string, limit int) ([]MatchLabPendingHash, string, error) {
 	limit = max(1, min(limit, 500))
 	hashes, err := queryMatchLabPending(

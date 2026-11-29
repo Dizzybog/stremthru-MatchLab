@@ -73,7 +73,7 @@ func TestMatchLabPendingQueriesUsePartialIndexes(t *testing.T) {
 		return strings.Join(out, "\n")
 	}
 	require.Contains(t, plan("SELECT hash FROM torrent_info WHERE matchlab_mapped_at IS NULL AND matchlab_retry_at IS NULL AND t_title = parser_input AND parser_version = ? AND hash > ? ORDER BY hash LIMIT ?", matchlab.ParserVersion, "", 200),
-		"idx_torrent_info_matchlab_pending_fresh")
+		"idx_torrent_info_matchlab_pending_unmapped")
 	require.Contains(t, plan("SELECT hash FROM torrent_info WHERE matchlab_mapped_at IS NULL AND matchlab_retry_at IS NOT NULL AND matchlab_retry_at <= "+db.CurrentTimestamp+" AND t_title = parser_input AND parser_version = ? ORDER BY matchlab_retry_at LIMIT ?", matchlab.ParserVersion, 200),
 		"idx_torrent_info_matchlab_pending_retry")
 }
