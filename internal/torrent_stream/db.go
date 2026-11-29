@@ -549,6 +549,34 @@ func GetHashesWithFiles(hashes []string) (map[string]bool, error) {
 	return result, nil
 }
 
+// GetHashesWithSId reports which torrents have a file mapped to sid, or the
+// "*" wildcard, without reading their file lists.
+func GetHashesWithSId(hashes []string, sid string) (map[string]bool, error) {
+	result := make(map[string]bool)
+	for chunk := range slices.Chunk(hashes, 400) {
+		cond, args := db.InStringValues(chunk)
+		args = append(args, sid)
+		rows, err := db.Query("SELECT DISTINCT h FROM "+TableName+" WHERE h "+cond+" AND sid IN (?, '*')", args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var hash string
+			if err := rows.Scan(&hash); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			result[hash] = true
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	return result, nil
+}
+
 func TrackFiles(storeCode store.StoreCode, filesByHash map[string]Files) {
 	if storeCode.HasUntrustedData() {
 		return

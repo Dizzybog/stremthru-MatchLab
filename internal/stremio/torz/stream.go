@@ -755,10 +755,12 @@ func handleStream(w http.ResponseWriter, r *http.Request) {
 		visibleHashes := debridCandidateHashes(wrappedStreams)
 		if len(visibleHashes) > 0 {
 			availability, err := awaitDebridAvailability(func() debridAvailability {
+				// Only the cached status is rendered: skip loading file lists.
 				result := ud.CheckMagnet(&store.CheckMagnetParams{
-					Magnets:  visibleHashes,
-					ClientIP: ctx.ClientIP,
-					SId:      id,
+					Magnets:    visibleHashes,
+					ClientIP:   ctx.ClientIP,
+					SId:        id,
+					StatusOnly: true,
 				}, ctx.Log)
 				return debridAvailability{
 					ByHash:       result.ByHash,
