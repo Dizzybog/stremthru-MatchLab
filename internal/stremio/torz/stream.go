@@ -569,7 +569,15 @@ func GetStreamsForHashes(stremType, stremId string, hashes []string, nsid *torre
 	if err != nil {
 		return nil, err
 	}
-	filePresence, err := torrent_stream.GetHashesWithFiles(hashes)
+	// A matched file already proves the torrent has files. Only the others
+	// need the presence check, which reads every file row of each torrent.
+	unmatched := make([]string, 0, len(hashes))
+	for _, hash := range hashes {
+		if _, ok := matchedFiles[hash]; !ok {
+			unmatched = append(unmatched, hash)
+		}
+	}
+	filePresence, err := torrent_stream.GetHashesWithFiles(unmatched)
 	if err != nil {
 		return nil, err
 	}

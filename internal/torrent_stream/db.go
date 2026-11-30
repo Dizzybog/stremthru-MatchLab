@@ -551,12 +551,40 @@ func GetHashesWithFiles(hashes []string) (map[string]bool, error) {
 
 // GetHashesWithSId reports which torrents have a file mapped to sid, or the
 // "*" wildcard, without reading their file lists.
+//
+// The sid lookup goes through the sid index and reads only the files of that
+// episode. Only torrents without such a file are then checked for "*": that
+// check reads every file row of a torrent, which for large season packs costs
+// thousands of random reads, so it must not run for torrents already found.
 func GetHashesWithSId(hashes []string, sid string) (map[string]bool, error) {
+	result, err := distinctHashes(hashes, "sid = ?", sid)
+	if err != nil {
+		return nil, err
+	}
+	rest := make([]string, 0, len(hashes))
+	for _, hash := range hashes {
+		if !result[hash] {
+			rest = append(rest, hash)
+		}
+	}
+	wildcard, err := distinctHashes(rest, "sid = '*'")
+	if err != nil {
+		return nil, err
+	}
+	for hash := range wildcard {
+		result[hash] = true
+	}
+	return result, nil
+}
+
+// distinctHashes returns the hashes, among the given ones, that have a file
+// row matching cond.
+func distinctHashes(hashes []string, cond string, condArgs ...any) (map[string]bool, error) {
 	result := make(map[string]bool)
 	for chunk := range slices.Chunk(hashes, 400) {
-		cond, args := db.InStringValues(chunk)
-		args = append(args, sid)
-		rows, err := db.Query("SELECT DISTINCT h FROM "+TableName+" WHERE h "+cond+" AND sid IN (?, '*')", args...)
+		in, args := db.InStringValues(chunk)
+		args = append(args, condArgs...)
+		rows, err := db.Query("SELECT DISTINCT h FROM "+TableName+" WHERE h "+in+" AND "+cond, args...)
 		if err != nil {
 			return nil, err
 		}
