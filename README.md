@@ -1,130 +1,140 @@
-[![GitHub Workflow Status: CI](https://img.shields.io/github/actions/workflow/status/MunifTanjim/stremthru/ci.yml?branch=main&label=CI&style=for-the-badge)](https://github.com/MunifTanjim/stremthru/actions/workflows/ci.yml)
-[![License](https://img.shields.io/github/license/MunifTanjim/stremthru?style=for-the-badge)](https://github.com/MunifTanjim/stremthru/blob/master/LICENSE)
+# StremThru MatchLab
 
-# StremThru
+A fork of [StremThru](https://github.com/MunifTanjim/stremthru) that uses [MatchLab](https://github.com/Dizzybog/MatchLab) to parse torrent titles and match them to IMDb and AniDB.
 
-Companion for Stremio.
+Everything StremThru already does works the same here: stores, proxy, Stremio addons, Torznab and the dashboard. For all of that, see the **[official StremThru documentation](https://docs.stremthru.13377001.xyz)**. This page only covers what the fork adds.
 
-Check [documentation](https://docs.stremthru.13377001.xyz).
+## What the fork adds
 
-## Features
+| Feature                                     | What it does                                                                                                        | How to turn it on                    |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| [MatchLab matching](#matchlab-matching)     | MatchLab parses titles and maps torrents and their files to IMDb/AniDB, instead of the built-in parser and matchers | `STREMTHRU_INTEGRATION_MATCHLAB_URL` |
+| [Performance mode](#performance-mode)       | Torz answers from stored matches and refreshes sources in the background                                            | `STREMTHRU_FEATURE=+performance`     |
+| [Feed scraping](#feed-scraping)             | Reads the latest releases of an indexer every 10 minutes and searches for each title found                          | Dashboard checkbox per indexer       |
+| [Read-only mode](#read-only-mode)           | Stremio requests only read; only workers fetch new torrents                                                         | `STREMTHRU_TORZ_READ_ONLY=true`      |
+| [Store addon matching](#store-addon)        | The Store addon finds the right file in your debrid library through MatchLab                                        | Automatic with MatchLab              |
+| [Reset and reprocess](#reset-and-reprocess) | Remap all torrents, or selected ones, from the dashboard                                                            | Dashboard                            |
+| [Smaller changes](#smaller-changes)         | Whole-series searches, automatic cleanup, faster debrid checks                                                      | Automatic                            |
 
-- HTTP(S) Proxy
-- Proxy Authorization
-- [Byte Serving](https://en.wikipedia.org/wiki/Byte_serving)
+## Docker image
 
-### Store Integration
-
-- [AllDebrid](https://alldebrid.com)
-- [Debrider](https://debrider.app)
-- [Debrid-Link](https://debrid-link.com/id/4v8Uc)
-- [EasyDebrid](https://easydebrid.com)
-- [Offcloud](https://offcloud.com/?=ce30ae1f)
-- [PikPak](https://mypikpak.com/drive/activity/invited?invitation-code=46013321)
-- [Premiumize](https://www.premiumize.me/ref/634502061)
-- [RealDebrid](https://stremthru.13377001.xyz/__redirect__/realdebrid-signup)
-- [TorBox](https://stremthru.13377001.xyz/__redirect__/torbox-signup)
-- [Torrin](https://torrin.app)
-
-### SDK
-
-- [JavaScript](./sdk/js)
-- [Python](./sdk/py)
-
-### Concepts
-
-#### Store
-
-_Store_ is an external service that provides access to content. StremThru acts as an interface for the _store_.
-
-#### Store Content Proxy
-
-StremThru can proxy the content from the _store_. For proxy authorized requests, this is enabled by default.
-
-```mermaid
-sequenceDiagram
-    participant User as User Device
-    participant StremThru as StremThru
-    participant Store as Store
-
-    User->>StremThru: Request Content
-    StremThru->>Store: Request Content
-    loop Byte Serving
-      Store-->>StremThru: Content Chunk
-      StremThru-->>User: Content Chunk
-    end
+```
+ghcr.io/dizzybog/stremthru-matchlab:latest
 ```
 
-#### Store Tunnel
+The image is built for `linux/amd64` and `linux/arm64`. It is a drop-in replacement for the StremThru image: keep your existing configuration and database, then add the new variables below.
 
-If you can't access the _store_ using your IP, you can use HTTP(S) Proxy to tunnel the traffic to the _store_.
+## New environment variables
 
-```mermaid
-sequenceDiagram
-    participant Client as StremThru
-    participant Proxy as HTTP(S) Proxy
-    participant Server as Store
+| Variable                                     | Default   | Description                                                                                                            |
+| -------------------------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `STREMTHRU_INTEGRATION_MATCHLAB_URL`         | _(empty)_ | Base URL of your MatchLab server, e.g. `http://matchlab:8765`. Empty means MatchLab is off. `MATCHLAB_URL` also works. |
+| `STREMTHRU_INTEGRATION_MATCHLAB_TIMEOUT`     | `10s`     | Timeout for each MatchLab request.                                                                                     |
+| `STREMTHRU_INTEGRATION_MATCHLAB_CONCURRENCY` | `8`       | Maximum simultaneous requests to MatchLab (1–64).                                                                      |
+| `STREMTHRU_TORZ_READ_ONLY`                   | `false`   | Turns on [read-only mode](#read-only-mode).                                                                            |
 
-    Client->>Proxy: HTTP Request
-    Proxy->>Server: Forward HTTP Request
-    Server->>Proxy: HTTP Response
-    Proxy->>Client: Forward HTTP Response
+There is also one new value for the existing `STREMTHRU_FEATURE` variable:
+
+| Feature flag  | Default | Description                                                                    |
+| ------------- | ------- | ------------------------------------------------------------------------------ |
+| `performance` | off     | Turns on [performance mode](#performance-mode). Enable it with `+performance`. |
+
+## MatchLab matching
+
+When a MatchLab URL is set, MatchLab does the parsing and matching:
+
+- Every torrent title is parsed by MatchLab.
+- Every torrent is matched to an IMDb title and, for anime, an AniDB entry.
+- Every video file in a torrent gets its own episode, so season packs, absolute anime numbering and multi-season packs resolve to the right file.
+
+The built-in IMDb and AniDB matchers are not used while MatchLab is on. If MatchLab is unreachable, StremThru waits and retries; it does not fall back to the built-in matchers.
+
+**Set it up:**
+
+1. Run a MatchLab server. See the [MatchLab repository](https://github.com/Dizzybog/MatchLab).
+2. Put StremThru and MatchLab on the same Docker network.
+3. Add the URL to the StremThru service:
+
+   ```yaml
+   services:
+     stremthru:
+       image: ghcr.io/dizzybog/stremthru-matchlab:latest
+       environment:
+         STREMTHRU_INTEGRATION_MATCHLAB_URL: http://matchlab:8765
+   ```
+
+4. Start StremThru. Existing torrents are matched again in the background. Follow the progress under **Dashboard → Workers → Map IMDb/AniDB via MatchLab**.
+
+Notes:
+
+- Use the base URL only, without `/match` or `/parse`.
+- The `anime` feature flag is not needed: MatchLab also maps anime with it off. `+anime` only turns on StremThru's own anime data sync.
+- To go back to the built-in matchers, remove the URL and restart. Torrents are then parsed and matched again by the built-in workers.
+
+More detail on how mappings are stored is in [docs/matchlab.md](./docs/matchlab.md).
+
+## Performance mode
+
+```env
+STREMTHRU_FEATURE=+performance
 ```
 
-## Configuration
+Combine it with other flags as usual, for example `+performance,+anime`.
 
-### MatchLab integration (fork)
+With performance mode on, the Torz addon:
 
-Configure `STREMTHRU_INTEGRATION_MATCHLAB_URL` to route torrent parsing,
-IMDb matching and AniDB / stream-file mapping through MatchLab. See
-[the integration guide](./docs/matchlab.md) for setup, episode rules,
-migration details and safety constraints.
+- answers from the torrents and file matches already stored, instead of searching and matching while you wait;
+- refreshes peers and indexers in the background, so new results show up on the next request;
+- waits for your debrid services to confirm what is cached before it answers, so cached results are correct on the first response.
 
-The dashboard's **Reset MatchLab Mapping** action only resets MatchLab's
-processing marker, retry timestamps and revision for every torrent. The optional
-**Also reset parsing** checkbox additionally clears parser state. It does not
-truncate IMDb/AniDB tables or rewrite `torrent_stream`. Existing identities
-remain visible until MatchLab remaps each torrent; the revision prevents an
-in-flight old result from overwriting the newly queued state. The reset only
-rewrites torrents that held MatchLab (or, with parsing, parser) state when it
-started, in hash order and in batches of 5,000; a torrent remapped meanwhile
-keeps its new result. During each batch, background workers pause
-briefly: active database writes finish first and new ones wait until the batch
-commits, so the reset cannot deadlock with them; between batches they continue.
+Performance mode needs MatchLab, because it relies on files being matched in advance. Without a MatchLab URL, StremThru uses the original Torz behaviour even with `+performance` set.
 
-### Torznab feed scraping (fork)
+## Feed scraping
 
-In **Dashboard → Torrent → Indexers**, enable **Scrape Feed (every 10 minutes)**
-for any generic Torznab or Jackett indexer. The setting is off by default and
-independent of the existing **Only Anime** search setting.
+In **Dashboard → Torrent → Indexers**, edit a Torznab or Jackett indexer and check **Scrape Feed (every 10 minutes)**.
 
-When enabled, the background scheduler requests the indexer's latest results
-with `t=search`, an empty `q`, and a 100-item limit every 10 minutes.
-Only enabled indexers with **Scrape Feed** checked are contacted; configured
-indexer rate limits are respected. Results are deduplicated by the normal
-torrent upsert path and later parsed/matched by the existing workers,
-including MatchLab when configured. A feed that rejects empty searches is
-logged and skipped until its next scheduled run.
+Every 10 minutes StremThru then:
 
-Logs now include an INFO summary for each 10-minute cycle and each opted-in
-indexer (duration, returned items, valid candidates, rejected items, and magnet
-resolution attempts/failures). DEBUG logs provide request/search and upsert
-timings. Rate-limit skips and failures are recorded with indexer ID and name.
-The `eligible` count is the number submitted to upsert, **not** the number of
-new torrents, because existing hashes are deduplicated.
+1. reads the indexer's latest 100 releases and stores them;
+2. identifies the title of each release (with MatchLab, or the built-in matcher without it);
+3. queues an indexer search for that title, the same search a Stremio request would start. Series are searched without season or episode, which finds the most results.
 
-Check [documentation](https://docs.stremthru.13377001.xyz/configuration).
+The setting is off by default, works per indexer and respects the indexer's rate limits. Each cycle is logged with a short summary.
 
-### Stremio Addons
+## Read-only mode
 
-Check [documentation](https://docs.stremthru.13377001.xyz/stremio-addons).
+```env
+STREMTHRU_TORZ_READ_ONLY=true
+```
 
-## Sponsors
+In read-only mode, Stremio Torz, Wrap and Torznab API requests only read what is already stored. They do not pull torrents from peers and do not queue indexer searches. Workers keep filling the database, for example the [feed scraper](#feed-scraping).
 
-- [DanaramaPyjama](https://x.com/danaramaps4)
-- [Debridio](https://debridio.com)
-- [FunkyPenguin](https://github.com/funkypenguin)
+Use it to keep request handling light and let background jobs do all fetching. Debrid cache checks still run as normal.
+
+## Store addon
+
+With MatchLab on, the Store addon (your debrid library in Stremio) looks up the episode or movie you open through MatchLab's file matches. It finds the right file even when the torrent name differs from the title (for example _Sousou no Frieren_ for _Frieren_) or when files use absolute numbering. Torrents MatchLab has not mapped yet are matched by name, as before.
+
+## Reset and reprocess
+
+- **Reset all mappings:** open **Dashboard → Workers → Map IMDb/AniDB via MatchLab** and choose **Reset MatchLab Mapping**.
+  - All torrents are queued for MatchLab again. Existing results stay visible until each torrent is remapped.
+  - Check **Also reset parsing** to parse every title again too.
+  - The reset runs in the background, and its status is shown in the dashboard.
+- **Reprocess selected torrents:** in **Dashboard → Torrent → Info**, select torrents and choose **Reprocess**. With MatchLab on, they are sent to MatchLab again.
+
+## Smaller changes
+
+- **Whole-series searches:** a search for a series without season or episode searches the whole series, also for AniDB titles.
+- **Automatic cleanup:** finished indexer searches older than 7 days are deleted daily, so the search queue does not grow forever.
+- **Faster debrid checks:** Torz checks the cached status without loading every file of each season pack.
+- **Largest file wins:** when several files match an episode, the largest video is picked, not a sample.
+- **Web UI:** "Powered by MatchLab" is shown under the StremThru version.
+
+## Everything else
+
+Configuration, stores, addons, the dashboard and the API: see the [official StremThru documentation](https://docs.stremthru.13377001.xyz) and the [upstream repository](https://github.com/MunifTanjim/stremthru).
 
 ## License
 
-Licensed under the MIT License. Check the [LICENSE](./LICENSE) file for details.
+Same as StremThru: see [LICENSE](./LICENSE).
