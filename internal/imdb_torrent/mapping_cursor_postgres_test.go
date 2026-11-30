@@ -45,7 +45,7 @@ func TestMappingCursorWithSeveralMappingsPerTorrent(t *testing.T) {
 	}
 	for _, a := range []struct {
 		hash, sType string
-		s          int
+		s           int
 	}{{mixed, "ani", 1}, {mixed, "tv", 1}, {single, "ani", 1}} {
 		_, err := sqlDB.Exec("INSERT INTO anidb_torrent (tid, hash, s_type, s, ep_start, ep_end, eps) VALUES ('42', $1, $2, $3, 0, 0, '') ON CONFLICT DO NOTHING", a.hash, a.sType, a.s)
 		require.NoError(t, err)
