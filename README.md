@@ -1,6 +1,6 @@
 # StremThru MatchLab
 
-A fork of [StremThru](https://github.com/MunifTanjim/stremthru) (based on v0.105.4) that uses [MatchLab](https://github.com/Dizzybog/MatchLab) to parse torrent titles and match them to IMDb and AniDB.
+A fork of [StremThru](https://github.com/MunifTanjim/stremthru) that uses [MatchLab](https://github.com/Dizzybog/MatchLab) to parse torrent titles and match them to IMDb and AniDB.
 
 Everything StremThru already does works the same here: stores, proxy, Stremio addons, Torznab and the dashboard. For all of that, see the **[official StremThru documentation](https://docs.stremthru.13377001.xyz)**. This page only covers what the fork adds.
 
@@ -129,7 +129,7 @@ With MatchLab on, the Store addon (your debrid library in Stremio) looks up the 
 - **Automatic cleanup:** finished indexer searches older than 7 days are deleted daily, so the search queue does not grow forever.
 - **Faster debrid checks:** Torz checks the cached status without loading every file of each season pack.
 - **Largest file wins:** when several files match an episode, the largest video is picked, not a sample.
-- **Web UI:** the version label shows "Powered by MatchLab".
+- **Web UI:** "Powered by MatchLab" is shown under the StremThru version.
 
 ## Everything else
 
