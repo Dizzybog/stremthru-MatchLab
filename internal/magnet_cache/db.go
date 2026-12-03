@@ -40,10 +40,6 @@ type MagnetCache struct {
 
 func staleCutoff(storeCode store.StoreCode, isCached bool) time.Time {
 	staleTime := config.StoreContentCachedStaleTime.GetStaleTime(isCached, string(storeCode.Name()))
-	if config.HasBuddy {
-		// If Buddy is available, refresh data more frequently.
-		staleTime = staleTime / 2
-	}
 	// SQLite stores modified_at in whole seconds. Truncation makes IsStale
 	// agree with the touch WHERE clause, which compares against this value.
 	return time.Now().Add(-staleTime).Truncate(time.Second)
