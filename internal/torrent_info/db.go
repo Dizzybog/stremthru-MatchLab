@@ -763,10 +763,25 @@ var query_upsert_cond_old_size_missing = fmt.Sprintf(
 	`(EXCLUDED.%s > 0 AND ti.%s < 1)`,
 	Column.Size, Column.Size,
 )
+
+// Any source can set missing seeders. Only an indexer can update them, and
+// only if the row had no write since the cutoff (the `?` placeholder). dht
+// updates seeders through its own condition.
 var query_upsert_cond_seeders_changed = fmt.Sprintf(
-	`(EXCLUDED.%s > 0 AND ti.%s != EXCLUDED.%s)`,
+	`(EXCLUDED.%s > 0 AND ti.%s != EXCLUDED.%s AND (ti.%s < 1 OR (EXCLUDED.%s = '%s' AND ti.%s < ?)))`,
 	Column.Seeders, Column.Seeders, Column.Seeders,
+	Column.Seeders,
+	Column.Source, TorrentInfoSourceIndexer, Column.UpdatedAt,
 )
+
+const seedersUpdateInterval = 6 * time.Hour
+
+// upsertConflictArgs returns the args for the placeholders in
+// query_upsert_on_conflict: the seeders cutoff, once in SET and once in WHERE.
+func upsertConflictArgs() []any {
+	cutoff := db.Timestamp{Time: time.Now().Add(-seedersUpdateInterval)}
+	return []any{cutoff, cutoff}
+}
 
 var query_upsert_cond_should_update_source = fmt.Sprintf(
 	`(%s OR %s)`,
@@ -952,6 +967,7 @@ func Upsert(items []TorrentInfoInsertData, category TorrentInfoCategory, discard
 			continue
 		}
 
+		args = append(args, upsertConflictArgs()...)
 		_, err := db.Exec(get_upsert_query(count), args...)
 		if err != nil {
 			log.Error("failed to upsert torrent info", "error", err, "count", count)
@@ -1096,7 +1112,7 @@ var query_upsert_parsed_before_values = fmt.Sprintf(
 )
 var query_upsert_parsed_values_placeholder = fmt.Sprintf("(%s)", util.RepeatJoin("?", len(Columns), ","))
 var query_upsert_parsed_on_confict = fmt.Sprintf(
-	` ON CONFLICT (%s) DO UPDATE SET (%s) = (%s), (%s, %s) = (%s, %s), matchlab_mapped_at = NULL, matchlab_retry_at = NULL, matchlab_parse_retry_at = NULL`,
+	` ON CONFLICT (%s) DO UPDATE SET (%s) = (%s), %s = %s, matchlab_mapped_at = NULL, matchlab_retry_at = NULL, matchlab_parse_retry_at = NULL`,
 	Column.Hash,
 	db.JoinColumnNames(upsert_parsed_on_conflict_columns...),
 	strings.Join(
@@ -1121,9 +1137,8 @@ var query_upsert_parsed_on_confict = fmt.Sprintf(
 		}(),
 		",",
 	),
+	// updated_at is not set: a parse is not new data from a source.
 	Column.ParsedAt,
-	Column.UpdatedAt,
-	db.CurrentTimestamp,
 	db.CurrentTimestamp,
 )
 
