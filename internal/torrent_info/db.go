@@ -793,6 +793,24 @@ var query_upsert_cond_should_update_private = fmt.Sprintf(
 	Column.Private, db.BooleanTrue, Column.Private, db.BooleanFalse,
 )
 
+// The SET conditions for dht and more_reliable do not check for a change, so
+// the WHERE clause must, else SQLite rewrites the row with identical values.
+var query_upsert_cond_dht_info_changed = fmt.Sprintf(
+	`(%s AND (ti.%s != EXCLUDED.%s OR ti.%s != EXCLUDED.%s OR ti.%s != EXCLUDED.%s OR ti.%s != EXCLUDED.%s OR ti.%s != EXCLUDED.%s))`,
+	query_upsert_cond_new_source_is_dht,
+	Column.TorrentTitle, Column.TorrentTitle,
+	Column.Size, Column.Size,
+	Column.Source, Column.Source,
+	Column.Seeders, Column.Seeders,
+	Column.Leechers, Column.Leechers,
+)
+var query_upsert_cond_more_reliable_info_changed = fmt.Sprintf(
+	`(%s AND (ti.%s != EXCLUDED.%s OR ti.%s != EXCLUDED.%s))`,
+	query_upsert_cond_new_source_more_reliable,
+	Column.TorrentTitle, Column.TorrentTitle,
+	Column.Source, Column.Source,
+)
+
 var query_upsert_on_conflict_set_cond = func(col, cond string) string {
 	return fmt.Sprintf(
 		"%s = CASE WHEN %s THEN EXCLUDED.%s ELSE ti.%s END",
@@ -813,8 +831,8 @@ var query_upsert_on_conflict = fmt.Sprintf(
 	query_upsert_on_conflict_set_cond(Column.Private, query_upsert_cond_should_update_private),
 	fmt.Sprintf("%s = %s", Column.UpdatedAt, db.CurrentTimestamp),
 	strings.Join([]string{
-		query_upsert_cond_new_source_is_dht,
-		query_upsert_cond_new_source_more_reliable,
+		query_upsert_cond_dht_info_changed,
+		query_upsert_cond_more_reliable_info_changed,
 		query_upsert_cond_old_size_missing,
 		query_upsert_cond_should_update_indexer,
 		query_upsert_cond_should_update_category,
