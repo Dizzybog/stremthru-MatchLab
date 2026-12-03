@@ -2,7 +2,6 @@ package magnet_cache
 
 import (
 	"bytes"
-	"database/sql"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -40,13 +39,19 @@ type MagnetCache struct {
 	Files      torrent_stream.Files
 }
 
-func (mc MagnetCache) IsStale() bool {
-	staleTime := config.StoreContentCachedStaleTime.GetStaleTime(mc.IsCached, string(mc.Store.Name()))
+func staleCutoff(storeCode store.StoreCode, isCached bool) time.Time {
+	staleTime := config.StoreContentCachedStaleTime.GetStaleTime(isCached, string(storeCode.Name()))
 	if config.HasBuddy {
 		// If Buddy is available, refresh data more frequently.
 		staleTime = staleTime / 2
 	}
-	return mc.ModifiedAt.Before(time.Now().Add(-staleTime))
+	// SQLite stores modified_at in whole seconds. Truncation makes IsStale
+	// agree with the touch WHERE clause, which compares against this value.
+	return time.Now().Add(-staleTime).Truncate(time.Second)
+}
+
+func (mc MagnetCache) IsStale() bool {
+	return mc.ModifiedAt.Before(staleCutoff(mc.Store, mc.IsCached))
 }
 
 var magnetInfoByHashCache = cache.NewCache[MagnetCache](&cache.CacheConfig{
@@ -194,8 +199,16 @@ func getByHashes(storeCode store.StoreCode, hashes []string, sid string, withFil
 	return mcs, nil
 }
 
-var prevIsCachedCache = cache.NewLRUCache[bool](&cache.CacheConfig{
-	Name:     "magnet_cache:prev_is_cached",
+// prevWrite is the last write of a row by this process. The in-memory cache
+// holds an entry only when the row was written, so that WrittenAt is the real
+// modified_at of the row.
+type prevWrite struct {
+	IsCached  bool
+	WrittenAt time.Time
+}
+
+var prevWriteCache = cache.NewLRUCache[prevWrite](&cache.CacheConfig{
+	Name:     "magnet_cache:prev_write",
 	Lifetime: 4 * time.Hour,
 	MaxSize:  200_000,
 })
@@ -211,31 +224,67 @@ func writeCacheKey(storeCode store.StoreCode, hash string) string {
 	return string(storeCode) + ":" + hash
 }
 
+// canSkipWrite reports if the row is known to have the same status and to be
+// fresh, so that a write would change nothing.
+func canSkipWrite(storeCode store.StoreCode, cacheKey string, isCached bool) bool {
+	var prev prevWrite
+	return prevWriteCache.Get(cacheKey, &prev) && prev.IsCached == isCached && prev.WrittenAt.After(staleCutoff(storeCode, isCached))
+}
+
+// touchRows runs a touch upsert and returns the hashes of the rows that it
+// inserted or updated. The WHERE clause skips fresh rows with the same status,
+// and RETURNING does not return those rows.
+func touchRows(query string, args []any) (map[string]struct{}, error) {
+	rows, err := db.QueryPrimary(query+" RETURNING hash", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	written := map[string]struct{}{}
+	for rows.Next() {
+		var hash string
+		if err := rows.Scan(&hash); err != nil {
+			return nil, err
+		}
+		written[hash] = struct{}{}
+	}
+	return written, rows.Err()
+}
+
+// recordWrites updates the in-memory caches after a touch. A written row is
+// fresh now. A row that was not written is fresh too, but its real modified_at
+// is not known, so it gets no entry.
+func recordWrites(storeCode store.StoreCode, hashes []string, isCached bool, written map[string]struct{}) {
+	now := time.Now()
+	for _, hash := range hashes {
+		key := writeCacheKey(storeCode, hash)
+		if _, ok := written[hash]; ok {
+			prevWriteCache.Add(key, prevWrite{IsCached: isCached, WrittenAt: now})
+			magnetInfoByHashCache.Remove(key)
+		} else {
+			prevWriteCache.Remove(key)
+		}
+	}
+}
+
 func Touch(storeCode store.StoreCode, hash string, files torrent_stream.Files, isCached bool, skipFileTracking bool) {
 	cacheKey := writeCacheKey(storeCode, hash)
-	var prevIsCached bool
-	if prevIsCachedCache.Get(cacheKey, &prevIsCached) && prevIsCached == isCached {
+	if canSkipWrite(storeCode, cacheKey, isCached) {
 		writeCacheHitCount.Add(1)
 	} else {
 		writeCacheMissCount.Add(1)
 		buf := bytes.NewBuffer([]byte("INSERT INTO " + TableName))
-		var result sql.Result
-		var err error
 		is_cached := db.BooleanFalse
 		if isCached {
 			is_cached = db.BooleanTrue
 		}
 		buf.WriteString(" (store, hash, is_cached) VALUES (?, ?, " + is_cached + ") ON CONFLICT (store, hash) DO UPDATE SET is_cached = EXCLUDED.is_cached, modified_at = " + db.CurrentTimestamp + " WHERE " + TableName + ".is_cached != EXCLUDED.is_cached OR " + TableName + ".modified_at < ?")
-		result, err = db.Exec(buf.String(), storeCode, hash, db.Timestamp{Time: time.Now().Add(-24 * time.Hour)})
-		if err == nil {
-			_, err = result.RowsAffected()
-		}
+		written, err := touchRows(buf.String(), []any{storeCode, hash, db.Timestamp{Time: staleCutoff(storeCode, isCached)}})
 		if err != nil {
 			mcLog.Error("failed to touch", "error", err)
 			return
 		}
-		prevIsCachedCache.Add(cacheKey, isCached)
-		magnetInfoByHashCache.Remove(cacheKey)
+		recordWrites(storeCode, []string{hash}, isCached, written)
 	}
 	if !skipFileTracking {
 		torrent_stream.TrackFiles(storeCode, map[string]torrent_stream.Files{hash: files})
@@ -277,13 +326,12 @@ func BulkTouch(storeCode store.StoreCode, filesByHash map[string]torrent_stream.
 		}
 	}
 
-	hitCacheKeys := []string{}
-	missCacheKeys := []string{}
+	hitHashes := []string{}
+	missHashes := []string{}
 
 	for hash, is_cached := range cached {
 		cacheKey := writeCacheKey(storeCode, hash)
-		var prevIsCached bool
-		if prevIsCachedCache.Get(cacheKey, &prevIsCached) && prevIsCached == is_cached {
+		if canSkipWrite(storeCode, cacheKey, is_cached) {
 			writeCacheHitCount.Add(1)
 			continue
 		}
@@ -296,7 +344,7 @@ func BulkTouch(storeCode store.StoreCode, filesByHash map[string]torrent_stream.
 			miss_query.WriteString(miss_placeholder)
 			miss_args = append(miss_args, storeCode, hash)
 			miss_count++
-			missCacheKeys = append(missCacheKeys, cacheKey)
+			missHashes = append(missHashes, hash)
 		} else {
 			if hit_count > 0 {
 				hit_query.WriteString(",")
@@ -304,23 +352,18 @@ func BulkTouch(storeCode store.StoreCode, filesByHash map[string]torrent_stream.
 			hit_query.WriteString(hit_placeholder)
 			hit_args = append(hit_args, storeCode, hash)
 			hit_count++
-			hitCacheKeys = append(hitCacheKeys, cacheKey)
+			hitHashes = append(hitHashes, hash)
 		}
 	}
 
-	staleThreshold := db.Timestamp{Time: time.Now().Add(-24 * time.Hour)}
-
 	if hit_count > 0 {
 		hit_query.WriteString(query_bulk_touch_on_conflict)
-		hit_args = append(hit_args, staleThreshold)
-		_, err := db.Exec(hit_query.String(), hit_args...)
+		hit_args = append(hit_args, db.Timestamp{Time: staleCutoff(storeCode, true)})
+		written, err := touchRows(hit_query.String(), hit_args)
 		if err != nil {
 			mcLog.Error("failed to touch hits", "error", err)
 		} else {
-			for _, key := range hitCacheKeys {
-				prevIsCachedCache.Add(key, true)
-				magnetInfoByHashCache.Remove(key)
-			}
+			recordWrites(storeCode, hitHashes, true, written)
 		}
 	}
 
@@ -330,15 +373,12 @@ func BulkTouch(storeCode store.StoreCode, filesByHash map[string]torrent_stream.
 
 	if miss_count > 0 {
 		miss_query.WriteString(query_bulk_touch_on_conflict)
-		miss_args = append(miss_args, staleThreshold)
-		_, err := db.Exec(miss_query.String(), miss_args...)
+		miss_args = append(miss_args, db.Timestamp{Time: staleCutoff(storeCode, false)})
+		written, err := touchRows(miss_query.String(), miss_args)
 		if err != nil {
 			mcLog.Error("failed to touch misses", "error", err)
 		} else {
-			for _, key := range missCacheKeys {
-				prevIsCachedCache.Add(key, false)
-				magnetInfoByHashCache.Remove(key)
-			}
+			recordWrites(storeCode, missHashes, false, written)
 		}
 	}
 }

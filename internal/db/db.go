@@ -158,6 +158,12 @@ func QueryRow(query string, args ...any) *sql.Row {
 	return db.getReplica().QueryRow(adaptQuery(query), args...)
 }
 
+// QueryPrimary runs the query on the primary database. Use it for a write that
+// returns rows, for example an upsert with RETURNING.
+func QueryPrimary(query string, args ...any) (*sql.Rows, error) {
+	return db.DB.Query(adaptQuery(query), args...)
+}
+
 type dbExecutor struct{}
 
 func (e dbExecutor) Exec(query string, args ...any) (sql.Result, error) {
