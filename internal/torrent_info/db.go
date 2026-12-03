@@ -109,7 +109,7 @@ const (
 )
 
 func (s TorrentInfoSource) HasUntrustedData() bool {
-	return store.StoreCode(s).HasUntrustedData()
+	return s == TorrentInfoSourceMediaFusion || store.StoreCode(s).HasUntrustedData()
 }
 
 type TorrentInfoCategory string
@@ -756,8 +756,8 @@ var query_upsert_cond_new_source_is_dht = fmt.Sprintf(
 	Column.Source,
 )
 var query_upsert_cond_new_source_more_reliable = fmt.Sprintf(
-	`(EXCLUDED.%s != 'ato' AND ti.%s NOT IN ('dht','tio','ad','dl','rd'))`,
-	Column.Source, Column.Source,
+	`(EXCLUDED.%s != 'ato' AND (ti.%s IN ('', 'ato', 'mfn') OR (EXCLUDED.%s IN ('tio','ad','dl','rd') AND ti.%s NOT IN ('dht','tio','ad','dl','rd'))))`,
+	Column.Source, Column.Source, Column.Source, Column.Source,
 )
 var query_upsert_cond_old_size_missing = fmt.Sprintf(
 	`(EXCLUDED.%s > 0 AND ti.%s < 1)`,
@@ -776,9 +776,12 @@ var query_upsert_cond_should_update_size = fmt.Sprintf(
 	`(%s OR %s)`,
 	query_upsert_cond_new_source_is_dht, query_upsert_cond_old_size_missing,
 )
+
+// The indexer is set only once, else two indexers that list the same torrent
+// rewrite the row in turn.
 var query_upsert_cond_should_update_indexer = fmt.Sprintf(
-	`(EXCLUDED.%s NOT IN ('', 'bitmagnet') AND ti.%s != EXCLUDED.%s)`,
-	Column.Indexer, Column.Indexer, Column.Indexer,
+	`(EXCLUDED.%s NOT IN ('', 'bitmagnet') AND ti.%s IN ('', 'bitmagnet'))`,
+	Column.Indexer, Column.Indexer,
 )
 var query_upsert_cond_should_update_category = fmt.Sprintf(
 	`(EXCLUDED.%s != '' AND ti.%s = '')`,
