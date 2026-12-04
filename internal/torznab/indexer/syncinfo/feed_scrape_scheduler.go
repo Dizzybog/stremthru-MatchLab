@@ -83,7 +83,7 @@ var _ = job.NewScheduler(&job.SchedulerConfig[struct{}]{
 
 		log.Info("torznab feed scrape cycle started",
 			"indexers", len(optedIn), "enabled_indexers", len(indexers),
-			"interval", feedScrapeInterval.String(), "max_items_per_indexer", feedScrapeMaxItems)
+			"interval", feedScrapeInterval.String(), "default_max_items_per_indexer", feedScrapeMaxItems)
 
 		var completed, failed, skipped, fetched, eligible, rejected atomic.Int64
 		pool := pond.NewPool(3)
@@ -172,10 +172,15 @@ func scrapeTorznabFeed(indexer *torznab_indexer.TorznabIndexer, log *logger.Logg
 	ctx, cancel := context.WithTimeout(context.Background(), feedScrapeTimeout)
 	defer cancel()
 
+	settings := indexer.Settings.Data
+	feedLimit := settings.FeedLimit
+	if feedLimit <= 0 {
+		feedLimit = feedScrapeMaxItems
+	}
 	log.Debug("requesting latest torznab feed", "indexer_id", indexer.Id, "indexer", indexer.Name,
-		"search_type", "search", "query_empty", true, "limit", feedScrapeMaxItems)
+		"search_type", "search", "query_empty", true, "limit", feedLimit, "pagination", settings.Pagination)
 	searchStarted := time.Now()
-	results, err := client.Search(ctx, feedScrapeQuery())
+	results, err := settings.Search(ctx, client, feedScrapeQuery(), feedLimit, limiter.AllowPage)
 	if err != nil {
 		log.Warn("feed scrape search failed", "indexer_id", indexer.Id, "indexer", indexer.Name,
 			"duration", time.Since(searchStarted).String(), "error", err)
@@ -187,10 +192,10 @@ func scrapeTorznabFeed(indexer *torznab_indexer.TorznabIndexer, log *logger.Logg
 
 	// Some indexers ignore the requested limit. Bound both database writes
 	// and any torrent-file downloads per scheduled run.
-	if len(results) > feedScrapeMaxItems {
+	if maxItems := feedLimit * settings.Pages(); len(results) > maxItems {
 		log.Info("torznab feed results truncated", "indexer_id", indexer.Id, "indexer", indexer.Name,
-			"returned", len(results), "max_items", feedScrapeMaxItems)
-		results = results[:feedScrapeMaxItems]
+			"returned", len(results), "max_items", maxItems)
+		results = results[:maxItems]
 	}
 
 	// Reuse the existing Torznab magnet-resolution behavior. Missing magnet
