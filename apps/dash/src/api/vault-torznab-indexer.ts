@@ -18,10 +18,9 @@ export type TorznabIndexer = {
 };
 
 export type TorznabIndexerSettings = {
-  feed_limit?: number;
+  limit?: number;
   max_pages?: number;
   pagination?: boolean;
-  search_limit?: number;
 };
 
 type CreateTorznabIndexerParams = {

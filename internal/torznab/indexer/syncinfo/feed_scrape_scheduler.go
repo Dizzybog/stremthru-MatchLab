@@ -28,11 +28,11 @@ const (
 
 // A blank Torznab search requests the newest releases rather than looking up
 // a particular title. Keep q present but empty for indexers that expect it.
+// The page size is the indexer's own unless its limit setting is set.
 func feedScrapeQuery() url.Values {
 	return url.Values{
-		"t":     {"search"},
-		"q":     {""},
-		"limit": {"100"},
+		"t": {"search"},
+		"q": {""},
 	}
 }
 
@@ -173,14 +173,10 @@ func scrapeTorznabFeed(indexer *torznab_indexer.TorznabIndexer, log *logger.Logg
 	defer cancel()
 
 	settings := indexer.Settings.Data
-	feedLimit := settings.FeedLimit
-	if feedLimit <= 0 {
-		feedLimit = feedScrapeMaxItems
-	}
 	log.Debug("requesting latest torznab feed", "indexer_id", indexer.Id, "indexer", indexer.Name,
-		"search_type", "search", "query_empty", true, "limit", feedLimit, "pagination", settings.Pagination)
+		"search_type", "search", "query_empty", true, "limit", settings.Limit, "pagination", settings.Pagination)
 	searchStarted := time.Now()
-	results, err := settings.Search(ctx, client, feedScrapeQuery(), feedLimit, limiter.AllowPage)
+	results, err := settings.Search(ctx, client, feedScrapeQuery(), limiter.AllowPage)
 	if err != nil {
 		log.Warn("feed scrape search failed", "indexer_id", indexer.Id, "indexer", indexer.Name,
 			"duration", time.Since(searchStarted).String(), "error", err)
@@ -192,7 +188,11 @@ func scrapeTorznabFeed(indexer *torznab_indexer.TorznabIndexer, log *logger.Logg
 
 	// Some indexers ignore the requested limit. Bound both database writes
 	// and any torrent-file downloads per scheduled run.
-	if maxItems := feedLimit * settings.Pages(); len(results) > maxItems {
+	pageCap := settings.Limit
+	if pageCap <= 0 {
+		pageCap = feedScrapeMaxItems
+	}
+	if maxItems := pageCap * settings.Pages(); len(results) > maxItems {
 		log.Info("torznab feed results truncated", "indexer_id", indexer.Id, "indexer", indexer.Name,
 			"returned", len(results), "max_items", maxItems)
 		results = results[:maxItems]

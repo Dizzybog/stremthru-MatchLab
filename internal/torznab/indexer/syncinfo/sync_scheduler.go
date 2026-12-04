@@ -166,7 +166,7 @@ var _ = job.NewScheduler(&job.SchedulerConfig[JobData]{
 
 						start := time.Now()
 						settings := indexer.Settings.Data
-						qResults, err := settings.Search(context.Background(), client, query, settings.SearchLimit, rl.AllowPage)
+						qResults, err := settings.Search(context.Background(), client, query, rl.AllowPage)
 						if err != nil {
 							if e, ok := errors.AsType[*znab.Error](err); ok {
 								switch e.StatusCode {

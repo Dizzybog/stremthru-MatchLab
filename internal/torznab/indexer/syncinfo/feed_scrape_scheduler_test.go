@@ -18,11 +18,12 @@ func TestFeedScrapeQueryRequestsLatestReleases(t *testing.T) {
 	if _, ok := query["q"]; !ok {
 		t.Fatal("expected empty q parameter to be explicitly present")
 	}
-	if got := query.Get("limit"); got != "100" {
-		t.Fatalf("expected a bounded feed size of 100, got %q", got)
+	// The indexer's own page size applies unless its limit setting is set.
+	if _, ok := query["limit"]; ok {
+		t.Fatalf("expected no limit parameter, got %q", query.Get("limit"))
 	}
-	if len(query) != 3 {
-		t.Fatalf("expected only t, q and limit parameters, got %v", query)
+	if len(query) != 2 {
+		t.Fatalf("expected only t and q parameters, got %v", query)
 	}
 }
 

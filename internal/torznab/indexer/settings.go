@@ -21,11 +21,9 @@ const (
 // Settings are the advanced, per-indexer search settings. The zero value
 // keeps the old behaviour: one page, with the limit the caller asks for.
 type Settings struct {
-	// SearchLimit is the page size for background sync searches. 0 keeps the
-	// limit in the stored query, or the indexer's own default.
-	SearchLimit int `json:"search_limit,omitempty"`
-	// FeedLimit is the page size for feed scraping. 0 means 100.
-	FeedLimit int `json:"feed_limit,omitempty"`
+	// Limit is the page size for both background sync searches and feed
+	// scraping. 0 leaves it to the indexer's own default.
+	Limit int `json:"limit,omitempty"`
 	// Pagination fetches further pages with offset, up to MaxPages.
 	Pagination bool `json:"pagination,omitempty"`
 	// MaxPages caps the pages per search. 0 means DefaultMaxPages.
@@ -33,11 +31,8 @@ type Settings struct {
 }
 
 func (s Settings) Validate() error {
-	if s.SearchLimit < 0 || s.SearchLimit > MaxSettingsLimit {
-		return fmt.Errorf("search_limit must be between 0 and %d", MaxSettingsLimit)
-	}
-	if s.FeedLimit < 0 || s.FeedLimit > MaxSettingsLimit {
-		return fmt.Errorf("feed_limit must be between 0 and %d", MaxSettingsLimit)
+	if s.Limit < 0 || s.Limit > MaxSettingsLimit {
+		return fmt.Errorf("limit must be between 0 and %d", MaxSettingsLimit)
 	}
 	if s.MaxPages < 0 || s.MaxPages > MaxSettingsPages {
 		return fmt.Errorf("max_pages must be between 0 and %d", MaxSettingsPages)
@@ -57,18 +52,18 @@ func (s Settings) Pages() int {
 }
 
 // Search runs query and, with pagination on, fetches further pages by
-// offset. limit > 0 overrides the query's limit. allowPage is asked before
+// offset, using s.Limit as the page size when set. allowPage is asked before
 // each page after the first (for the rate limit); false stops paging. Paging
 // also stops at an empty or short page, or a page with no new results (an
 // indexer that ignores offset). An error on a later page keeps the results so
 // far, because the first page already succeeded.
-func (s Settings) Search(ctx context.Context, client torznab_client.Indexer, query url.Values, limit int, allowPage func() bool) ([]torznab_client.Torz, error) {
+func (s Settings) Search(ctx context.Context, client torznab_client.Indexer, query url.Values, allowPage func() bool) ([]torznab_client.Torz, error) {
 	q := url.Values{}
 	for k, v := range query {
 		q[k] = append([]string(nil), v...)
 	}
-	if limit > 0 {
-		q.Set("limit", strconv.Itoa(limit))
+	if s.Limit > 0 {
+		q.Set("limit", strconv.Itoa(s.Limit))
 	}
 	pageSize, _ := strconv.Atoi(q.Get("limit"))
 	startOffset, _ := strconv.Atoi(q.Get("offset"))

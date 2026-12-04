@@ -300,10 +300,9 @@ function TorznabIndexerFormSheet({
       rate_limit_config_id: editItem?.rate_limit_config_id ?? "",
       scrape_feed: editItem?.scrape_feed ?? false,
       search_mode: editItem?.search_mode ?? "auto",
-      settings_feed_limit: String(editItem?.settings?.feed_limit || ""),
+      settings_limit: String(editItem?.settings?.limit || ""),
       settings_max_pages: String(editItem?.settings?.max_pages || ""),
       settings_pagination: editItem?.settings?.pagination ?? false,
-      settings_search_limit: String(editItem?.settings?.search_limit || ""),
       type: editItem?.type ?? "jackett",
       url: editItem?.url ?? "",
     }),
@@ -448,22 +447,12 @@ function TorznabIndexerFormSheet({
                 <CollapsibleContent className="flex flex-col gap-4 pt-4">
                   <p className="text-muted-foreground text-xs">
                     Used by background sync and feed scraping. Leave a field
-                    empty for the default.
+                    blank for the default.
                   </p>
-                  <form.AppField name="settings_search_limit">
+                  <form.AppField name="settings_limit">
                     {(field) => (
                       <field.Input
-                        label="Search Limit (default: indexer's own)"
-                        max={1000}
-                        min={0}
-                        type="number"
-                      />
-                    )}
-                  </form.AppField>
-                  <form.AppField name="settings_feed_limit">
-                    {(field) => (
-                      <field.Input
-                        label="Feed Limit (default: 100)"
+                        label="Limit (blank: indexer's own)"
                         max={1000}
                         min={0}
                         type="number"
@@ -509,16 +498,14 @@ function TorznabIndexerFormSheet({
 }
 
 function toSettings(value: {
-  settings_feed_limit: string;
+  settings_limit: string;
   settings_max_pages: string;
   settings_pagination: boolean;
-  settings_search_limit: string;
 }): TorznabIndexerSettings {
   return {
-    feed_limit: Number(value.settings_feed_limit) || 0,
+    limit: Number(value.settings_limit) || 0,
     max_pages: Number(value.settings_max_pages) || 0,
     pagination: value.settings_pagination,
-    search_limit: Number(value.settings_search_limit) || 0,
   };
 }
 
