@@ -12,18 +12,19 @@ import (
 )
 
 type TorznabIndexerResponse struct {
-	Id                int64   `json:"id"`
-	Type              string  `json:"type"`
-	Name              string  `json:"name"`
-	URL               string  `json:"url"`
-	IsValid           bool    `json:"is_valid"`
-	RateLimitConfigId *string `json:"rate_limit_config_id"`
-	SearchMode        string  `json:"search_mode"`
-	Disabled          bool    `json:"disabled"`
-	OnlyAnime         bool    `json:"only_anime"`
-	ScrapeFeed        bool    `json:"scrape_feed"`
-	CreatedAt         string  `json:"created_at"`
-	UpdatedAt         string  `json:"updated_at"`
+	Id                int64                    `json:"id"`
+	Type              string                   `json:"type"`
+	Name              string                   `json:"name"`
+	URL               string                   `json:"url"`
+	IsValid           bool                     `json:"is_valid"`
+	RateLimitConfigId *string                  `json:"rate_limit_config_id"`
+	SearchMode        string                   `json:"search_mode"`
+	Disabled          bool                     `json:"disabled"`
+	OnlyAnime         bool                     `json:"only_anime"`
+	ScrapeFeed        bool                     `json:"scrape_feed"`
+	Settings          torznab_indexer.Settings `json:"settings"`
+	CreatedAt         string                   `json:"created_at"`
+	UpdatedAt         string                   `json:"updated_at"`
 }
 
 func toTorznabIndexerResponse(item *torznab_indexer.TorznabIndexer) TorznabIndexerResponse {
@@ -42,6 +43,7 @@ func toTorznabIndexerResponse(item *torznab_indexer.TorznabIndexer) TorznabIndex
 		Disabled:          item.Disabled,
 		OnlyAnime:         item.OnlyAnime,
 		ScrapeFeed:        item.ScrapeFeed,
+		Settings:          item.Settings.Data,
 		CreatedAt:         item.CAt.Format(time.RFC3339),
 		UpdatedAt:         item.UAt.Format(time.RFC3339),
 	}
@@ -71,6 +73,7 @@ type CreateTorznabIndexerRequest struct {
 	SearchMode        torznab_indexer.SearchMode  `json:"search_mode"`
 	OnlyAnime         bool                        `json:"only_anime"`
 	ScrapeFeed        bool                        `json:"scrape_feed"`
+	Settings          *torznab_indexer.Settings   `json:"settings"`
 }
 
 var ErrorInvalidTorznabCredentials = errors.New("invalid torznab credentials or connection failed")
@@ -117,6 +120,17 @@ func handleCreateTorznabIndexer(w http.ResponseWriter, r *http.Request) {
 
 	indexer.OnlyAnime = request.OnlyAnime
 	indexer.ScrapeFeed = request.ScrapeFeed
+
+	if request.Settings != nil {
+		if err := request.Settings.Validate(); err != nil {
+			ErrorBadRequest(r).Append(Error{
+				Location: "settings",
+				Message:  err.Error(),
+			}).Send(w, r)
+			return
+		}
+		indexer.Settings.Data = *request.Settings
+	}
 
 	if !indexer.SearchMode.IsValid() {
 		ErrorBadRequest(r).Append(Error{
@@ -187,6 +201,7 @@ type UpdateTorznabIndexerRequest struct {
 	SearchMode        torznab_indexer.SearchMode `json:"search_mode"`
 	OnlyAnime         bool                       `json:"only_anime"`
 	ScrapeFeed        bool                       `json:"scrape_feed"`
+	Settings          *torznab_indexer.Settings  `json:"settings"`
 }
 
 func handleUpdateTorznabIndexer(w http.ResponseWriter, r *http.Request) {
@@ -229,6 +244,17 @@ func handleUpdateTorznabIndexer(w http.ResponseWriter, r *http.Request) {
 
 	indexer.OnlyAnime = request.OnlyAnime
 	indexer.ScrapeFeed = request.ScrapeFeed
+
+	if request.Settings != nil {
+		if err := request.Settings.Validate(); err != nil {
+			ErrorBadRequest(r).Append(Error{
+				Location: "settings",
+				Message:  err.Error(),
+			}).Send(w, r)
+			return
+		}
+		indexer.Settings.Data = *request.Settings
+	}
 
 	if !indexer.SearchMode.IsValid() {
 		ErrorBadRequest(r).Append(Error{

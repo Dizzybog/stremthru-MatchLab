@@ -12,19 +12,16 @@ import (
 	tss "github.com/MunifTanjim/stremthru/internal/torrent_stream/torrent_stream_syncinfo"
 )
 
-var PullPeer, pullLocalOnly = func() (*peer.APIClient, bool) {
-	baseUrl := config.PullPeerURL
-	if baseUrl == "" {
-		baseUrl = config.PeerURL
-	}
-	localOnly := baseUrl == config.PullPeerURL
-	if baseUrl == "" {
-		return nil, localOnly
+var PullPeer = func() *peer.APIClient {
+	if config.PeerURL == "" {
+		return nil
 	}
 	return peer.NewAPIClient(&peer.APIClientConfig{
-		BaseURL: baseUrl,
-	}), localOnly
+		BaseURL: config.PeerURL,
+	})
 }()
+
+var pullLocalOnly bool
 
 var pullPeerLog = logger.Scoped("peer:pull")
 
@@ -32,7 +29,8 @@ var noTorrentInfo = !config.Feature.HasTorz()
 
 // supports imdb or anidb
 func PullTorrentsByStremId(sid string, originInstanceId string) []string {
-	if noTorrentInfo || PullPeer == nil || PullPeer.IsHaltedCheckMagnet() || !tss.ShouldPull(sid) {
+	// Read-only covers every caller, including peers listing torrents from us.
+	if config.Torz.ReadOnly || noTorrentInfo || PullPeer == nil || PullPeer.IsHaltedCheckMagnet() || !tss.ShouldPull(sid) {
 		return nil
 	}
 

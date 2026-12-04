@@ -342,13 +342,10 @@ type Config struct {
 	Port                        string
 	StoreAuthToken              StoreAuthTokenMap
 	Auth                        AuthMap
-	BuddyURL                    string
-	HasBuddy                    bool
 	PeerURL                     string
 	PeerAuthToken               string
 	PeerFlag                    configPeerFlag
 	HasPeer                     bool
-	PullPeerURL                 string
 	RedisURI                    string
 	DatabaseURI                 string
 	DatabaseReplicaURIs         []string
@@ -457,14 +454,8 @@ var config = func() Config {
 		}
 	}
 
-	buddyUrl, _ := parseUri(getEnv("STREMTHRU_BUDDY_URI"))
-	pullPeerUrl := ""
-	if buddyUrl != "" {
-		pullPeerUrl, _ = parseUri(getEnv("STREMTHRU__PULL__PEER_URI"))
-	}
-
 	defaultPeerUri := ""
-	if peerUri, err := util.Base64Decode("aHR0cHM6Ly9zdHJlbXRocnUuMTMzNzcwMDEueHl6"); err == nil && buddyUrl == "" {
+	if peerUri, err := util.Base64Decode("aHR0cHM6Ly9zdHJlbXRocnUuMTMzNzcwMDEueHl6"); err == nil {
 		defaultPeerUri = peerUri
 	}
 	peerUri := getEnv("STREMTHRU_PEER_URI")
@@ -582,13 +573,10 @@ var config = func() Config {
 		ListenAddr:                  listenAddr,
 		Auth:                        authMap,
 		StoreAuthToken:              storeAuthTokenMap,
-		BuddyURL:                    buddyUrl,
-		HasBuddy:                    len(buddyUrl) > 0,
 		PeerURL:                     peerUrl,
 		PeerAuthToken:               peerAuthToken,
 		PeerFlag:                    peerFlag,
 		HasPeer:                     len(peerUrl) > 0,
-		PullPeerURL:                 pullPeerUrl,
 		RedisURI:                    redisUri,
 		DatabaseURI:                 databaseUri,
 		DatabaseReplicaURIs:         databaseReplicaUris,
@@ -610,13 +598,10 @@ var LogFormat = config.LogFormat
 var ListenAddr = config.ListenAddr
 var Auth = config.Auth
 var StoreAuthToken = config.StoreAuthToken
-var BuddyURL = config.BuddyURL
-var HasBuddy = config.HasBuddy
 var PeerURL = config.PeerURL
 var PeerAuthToken = config.PeerAuthToken
 var PeerFlag = config.PeerFlag
 var HasPeer = config.HasPeer
-var PullPeerURL = config.PullPeerURL
 var RedisURI = config.RedisURI
 var DatabaseURI = config.DatabaseURI
 var DatabaseReplicaURIs = config.DatabaseReplicaURIs
@@ -749,12 +734,6 @@ func PrintConfig(state *AppState) {
 		}
 	}
 
-	if data.Network.BuddyURL != "" {
-		l.Println(" Buddy URI:")
-		l.Println("   " + data.Network.BuddyURL)
-		l.Println()
-	}
-
 	if data.Network.PeerURL != "" {
 		peerFlags := ""
 		if data.Network.PeerFlags != "" {
@@ -762,11 +741,6 @@ func PrintConfig(state *AppState) {
 		}
 		l.Println(" Peer URI" + peerFlags + ":")
 		l.Println("   " + data.Network.PeerURL)
-		l.Println()
-	}
-	if data.Network.PullPeerURL != "" {
-		l.Println(" (Pull) Peer URI:")
-		l.Println("   " + data.Network.PullPeerURL)
 		l.Println()
 	}
 
