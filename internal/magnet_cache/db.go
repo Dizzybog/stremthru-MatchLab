@@ -1,7 +1,6 @@
 package magnet_cache
 
 import (
-	"bytes"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -225,16 +224,30 @@ func writeCacheKey(storeCode store.StoreCode, hash string) string {
 }
 
 // canSkipWrite reports if the row is known to have the same status and to be
-// fresh, so that a write would change nothing.
-func canSkipWrite(storeCode store.StoreCode, cacheKey string, isCached bool) bool {
+// fresh, so that a write would change nothing. If this process did not write
+// the row, the last read of the row gives its real modified_at.
+func canSkipWrite(cacheKey string, isCached bool, cutoff time.Time) bool {
 	var prev prevWrite
-	return prevWriteCache.Get(cacheKey, &prev) && prev.IsCached == isCached && prev.WrittenAt.After(staleCutoff(storeCode, isCached))
+	if prevWriteCache.Get(cacheKey, &prev) {
+		return prev.IsCached == isCached && prev.WrittenAt.After(cutoff)
+	}
+	var read MagnetCache
+	return magnetInfoByHashCache.Get(cacheKey, &read) && read.IsCached == isCached && !read.ModifiedAt.Before(cutoff)
 }
 
 // touchRows runs a touch upsert and returns the hashes of the rows that it
 // inserted or updated. The WHERE clause skips fresh rows with the same status,
-// and RETURNING does not return those rows.
-func touchRows(query string, args []any) (map[string]struct{}, error) {
+// and RETURNING does not return those rows. SQLite can report SQLITE_BUSY from
+// Query or from the first rows.Next, so the retry covers the scan too.
+func touchRows(query string, args []any) (written map[string]struct{}, err error) {
+	err = db.RetryOnBusy(func() error {
+		written, err = scanTouchRows(query, args)
+		return err
+	})
+	return written, err
+}
+
+func scanTouchRows(query string, args []any) (map[string]struct{}, error) {
 	rows, err := db.QueryPrimary(query+" RETURNING hash", args...)
 	if err != nil {
 		return nil, err
@@ -269,17 +282,17 @@ func recordWrites(storeCode store.StoreCode, hashes []string, isCached bool, wri
 
 func Touch(storeCode store.StoreCode, hash string, files torrent_stream.Files, isCached bool, skipFileTracking bool) {
 	cacheKey := writeCacheKey(storeCode, hash)
-	if canSkipWrite(storeCode, cacheKey, isCached) {
+	cutoff := staleCutoff(storeCode, isCached)
+	if canSkipWrite(cacheKey, isCached, cutoff) {
 		writeCacheHitCount.Add(1)
 	} else {
 		writeCacheMissCount.Add(1)
-		buf := bytes.NewBuffer([]byte("INSERT INTO " + TableName))
 		is_cached := db.BooleanFalse
 		if isCached {
 			is_cached = db.BooleanTrue
 		}
-		buf.WriteString(" (store, hash, is_cached) VALUES (?, ?, " + is_cached + ") ON CONFLICT (store, hash) DO UPDATE SET is_cached = EXCLUDED.is_cached, modified_at = " + db.CurrentTimestamp + " WHERE " + TableName + ".is_cached != EXCLUDED.is_cached OR " + TableName + ".modified_at < ?")
-		written, err := touchRows(buf.String(), []any{storeCode, hash, db.Timestamp{Time: staleCutoff(storeCode, isCached)}})
+		query := query_bulk_touch_before_values + "(?,?," + is_cached + ")" + query_bulk_touch_on_conflict
+		written, err := touchRows(query, []any{storeCode, hash, db.Timestamp{Time: cutoff}})
 		if err != nil {
 			mcLog.Error("failed to touch", "error", err)
 			return
@@ -329,9 +342,16 @@ func BulkTouch(storeCode store.StoreCode, filesByHash map[string]torrent_stream.
 	hitHashes := []string{}
 	missHashes := []string{}
 
+	hitCutoff := staleCutoff(storeCode, true)
+	missCutoff := staleCutoff(storeCode, false)
+
 	for hash, is_cached := range cached {
 		cacheKey := writeCacheKey(storeCode, hash)
-		if canSkipWrite(storeCode, cacheKey, is_cached) {
+		cutoff := missCutoff
+		if is_cached {
+			cutoff = hitCutoff
+		}
+		if canSkipWrite(cacheKey, is_cached, cutoff) {
 			writeCacheHitCount.Add(1)
 			continue
 		}
@@ -358,7 +378,7 @@ func BulkTouch(storeCode store.StoreCode, filesByHash map[string]torrent_stream.
 
 	if hit_count > 0 {
 		hit_query.WriteString(query_bulk_touch_on_conflict)
-		hit_args = append(hit_args, db.Timestamp{Time: staleCutoff(storeCode, true)})
+		hit_args = append(hit_args, db.Timestamp{Time: hitCutoff})
 		written, err := touchRows(hit_query.String(), hit_args)
 		if err != nil {
 			mcLog.Error("failed to touch hits", "error", err)
@@ -373,7 +393,7 @@ func BulkTouch(storeCode store.StoreCode, filesByHash map[string]torrent_stream.
 
 	if miss_count > 0 {
 		miss_query.WriteString(query_bulk_touch_on_conflict)
-		miss_args = append(miss_args, db.Timestamp{Time: staleCutoff(storeCode, false)})
+		miss_args = append(miss_args, db.Timestamp{Time: missCutoff})
 		written, err := touchRows(miss_query.String(), miss_args)
 		if err != nil {
 			mcLog.Error("failed to touch misses", "error", err)

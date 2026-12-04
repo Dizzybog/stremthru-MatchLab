@@ -755,23 +755,32 @@ var query_upsert_cond_new_source_is_dht = fmt.Sprintf(
 	`EXCLUDED.%s = 'dht'`,
 	Column.Source,
 )
-var query_upsert_cond_new_source_more_reliable = fmt.Sprintf(
-	`(EXCLUDED.%s != 'ato' AND (ti.%s IN ('', 'ato', 'mfn') OR (EXCLUDED.%s IN ('tio','ad','dl','rd') AND ti.%s NOT IN ('dht','tio','ad','dl','rd'))))`,
-	Column.Source, Column.Source, Column.Source, Column.Source,
-)
+
+// A weak source replaces a weak source only if the stored title is less than
+// half the length of its title. Store titles (for example, tb) can be a bare
+// file or folder name. Each replacement at least doubles the title length, so
+// two weak sources cannot replace each other in turn.
+var query_upsert_cond_new_source_more_reliable = func() string {
+	src, title := Column.Source, Column.TorrentTitle
+	const strong = `'tio','ad','dl','rd'`
+	return fmt.Sprintf(
+		`(EXCLUDED.%s != 'ato' AND (ti.%s IN ('', 'ato', 'mfn') OR (ti.%s NOT IN ('dht',%s) AND (EXCLUDED.%s IN (%s) OR (EXCLUDED.%s NOT IN ('', 'mfn') AND length(ti.%s) < length(EXCLUDED.%s) / 2)))))`,
+		src, src, src, strong, src, strong, src, title, title,
+	)
+}()
 var query_upsert_cond_old_size_missing = fmt.Sprintf(
 	`(EXCLUDED.%s > 0 AND ti.%s < 1)`,
 	Column.Size, Column.Size,
 )
 
-// Any source can set missing seeders. Only an indexer can update them, and
-// only if the row had no write since the cutoff (the `?` placeholder). dht
-// updates seeders through its own condition.
+// Any source can set missing seeders. Only an indexer can update them, only on
+// a row that is not from dht, and only if the row had no write since the cutoff
+// (the `?` placeholder). dht updates seeders through its own condition.
 var query_upsert_cond_seeders_changed = fmt.Sprintf(
-	`(EXCLUDED.%s > 0 AND ti.%s != EXCLUDED.%s AND (ti.%s < 1 OR (EXCLUDED.%s = '%s' AND ti.%s < ?)))`,
+	`(EXCLUDED.%s > 0 AND ti.%s != EXCLUDED.%s AND (ti.%s < 1 OR (EXCLUDED.%s = '%s' AND ti.%s != 'dht' AND ti.%s < ?)))`,
 	Column.Seeders, Column.Seeders, Column.Seeders,
 	Column.Seeders,
-	Column.Source, TorrentInfoSourceIndexer, Column.UpdatedAt,
+	Column.Source, TorrentInfoSourceIndexer, Column.Source, Column.UpdatedAt,
 )
 
 const seedersUpdateInterval = 6 * time.Hour
@@ -813,20 +822,24 @@ var query_upsert_cond_should_update_private = fmt.Sprintf(
 
 // The SET conditions for dht and more_reliable do not check for a change, so
 // the WHERE clause must, else SQLite rewrites the row with identical values.
+var query_upsert_cond_any_changed = func(cols ...string) string {
+	old := make([]string, len(cols))
+	new := make([]string, len(cols))
+	for i, col := range cols {
+		old[i] = "ti." + col
+		new[i] = "EXCLUDED." + col
+	}
+	return fmt.Sprintf("(%s) != (%s)", strings.Join(old, ","), strings.Join(new, ","))
+}
 var query_upsert_cond_dht_info_changed = fmt.Sprintf(
-	`(%s AND (ti.%s != EXCLUDED.%s OR ti.%s != EXCLUDED.%s OR ti.%s != EXCLUDED.%s OR ti.%s != EXCLUDED.%s OR ti.%s != EXCLUDED.%s))`,
+	`(%s AND %s)`,
 	query_upsert_cond_new_source_is_dht,
-	Column.TorrentTitle, Column.TorrentTitle,
-	Column.Size, Column.Size,
-	Column.Source, Column.Source,
-	Column.Seeders, Column.Seeders,
-	Column.Leechers, Column.Leechers,
+	query_upsert_cond_any_changed(Column.TorrentTitle, Column.Size, Column.Source, Column.Seeders, Column.Leechers),
 )
 var query_upsert_cond_more_reliable_info_changed = fmt.Sprintf(
-	`(%s AND (ti.%s != EXCLUDED.%s OR ti.%s != EXCLUDED.%s))`,
+	`(%s AND %s)`,
 	query_upsert_cond_new_source_more_reliable,
-	Column.TorrentTitle, Column.TorrentTitle,
-	Column.Source, Column.Source,
+	query_upsert_cond_any_changed(Column.TorrentTitle, Column.Source),
 )
 
 var query_upsert_on_conflict_set_cond = func(col, cond string) string {

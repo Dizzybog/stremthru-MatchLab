@@ -33,8 +33,8 @@ func execUpsert(t *testing.T, r upsertRow) int64 {
 }
 
 func TestUpsertSkipsWriteWhenNothingChanged(t *testing.T) {
-	// dht hits the dht condition. The others hit more_reliable (old source
-	// not in dht/tio/ad/dl/rd). tio and rd hit neither and must stay no-op.
+	// dht hits the dht condition. mfn hits more_reliable (lowest source). The
+	// others hit neither. All must stay no-op.
 	for _, source := range []string{"dht", "ixr", "pm", "dmm", "mfn", "tio", "rd"} {
 		t.Run(source, func(t *testing.T) {
 			setupTestDB(t)
@@ -149,6 +149,59 @@ func TestUpsertWeakSourceDoesNotReplaceWeakSource(t *testing.T) {
 	}
 }
 
+func TestUpsertWeakSourceReplacesShortWeakSourceTitle(t *testing.T) {
+	long := "The.Legend.of.Hei.2019.1080p.BluRay.x264-GROUP"
+	for _, newSource := range []string{"ixr", "dmm", "tb"} {
+		for _, tc := range []struct {
+			name, oldSource, oldTitle string
+			replaced                  bool
+		}{
+			{"tb short", "tb", "The Legend of Hei", true},
+			{"ixr short", "ixr", "The Legend of Hei", true},
+			{"pm short", "pm", "The Legend of Hei", true},
+			{"tb not short enough", "tb", "The Legend of Hei 2019 1080p", false},
+			{"rd short", "rd", "The Legend of Hei", false},
+			{"dht short", "dht", "The Legend of Hei", false},
+		} {
+			t.Run(newSource+"/"+tc.name, func(t *testing.T) {
+				setupTestDB(t)
+				row := upsertRow{hash: strings.Repeat("9", 40), title: tc.oldTitle, size: 1234, source: tc.oldSource}
+				require.EqualValues(t, 1, execUpsert(t, row))
+
+				row.source = newSource
+				row.title = long
+				got := execUpsert(t, row)
+				info := queryTorrentInfo(t, row.hash)
+				if tc.replaced {
+					assert.EqualValues(t, 1, got)
+					assert.Equal(t, newSource, info.source)
+					assert.Equal(t, long, info.title)
+				} else {
+					assert.EqualValues(t, 0, got)
+					assert.Equal(t, tc.oldSource, info.source)
+					assert.Equal(t, tc.oldTitle, info.title)
+				}
+
+				// A second weak source with a shorter title must not take the row back.
+				row.source = "pm"
+				row.title = "Legend of Hei 2019 1080p"
+				assert.EqualValues(t, 0, execUpsert(t, row))
+			})
+		}
+	}
+}
+
+func TestUpsertUnknownSourceDoesNotReplaceShortTitle(t *testing.T) {
+	setupTestDB(t)
+	row := upsertRow{hash: strings.Repeat("9", 40), title: "The Legend of Hei", size: 1234, source: "tb"}
+	require.EqualValues(t, 1, execUpsert(t, row))
+
+	row.source = ""
+	row.title = "The.Legend.of.Hei.2019.1080p.BluRay.x264-GROUP"
+	assert.EqualValues(t, 0, execUpsert(t, row))
+	assert.Equal(t, "tb", queryTorrentInfo(t, row.hash).source)
+}
+
 func TestUpsertAnySourceReplacesLowestSource(t *testing.T) {
 	for _, pair := range [][2]string{{"", "ixr"}, {"ato", "pm"}, {"mfn", "dmm"}, {"mfn", "tio"}} {
 		t.Run(pair[0]+"->"+pair[1], func(t *testing.T) {
@@ -210,6 +263,9 @@ func TestUpsertSeedersRules(t *testing.T) {
 		{"ixr updates after 6h", "ixr", "ixr", 10, 7 * time.Hour, true, 20},
 		{"ixr updates tio after 6h", "tio", "ixr", 10, 7 * time.Hour, true, 20},
 		{"dht updates at once", "dht", "dht", 10, 0, true, 20},
+		{"ixr never updates dht", "dht", "ixr", 10, 7 * time.Hour, false, 10},
+		{"ixr sets missing on dht", "dht", "ixr", 0, 0, true, 20},
+		{"tio sets missing on dht", "dht", "tio", 0, 0, true, 20},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setupTestDB(t)

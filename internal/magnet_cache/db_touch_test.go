@@ -2,12 +2,14 @@ package magnet_cache
 
 import (
 	"crypto/sha1"
+	"database/sql"
 	"encoding/hex"
 	"testing"
 	"time"
 
 	"github.com/MunifTanjim/stremthru/internal/db"
 	"github.com/MunifTanjim/stremthru/store"
+	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -169,11 +171,11 @@ func TestBulkTouchMixedBatchRecordsWrittenRows(t *testing.T) {
 	for _, hash := range []string{stale, added} {
 		_, age := queryRow(t, hash)
 		require.True(t, isRefreshed(age), "%s must be written", hash)
-		assert.True(t, canSkipWrite(testStore, writeCacheKey(testStore, hash), false), "%s must be in the write cache", hash)
+		assert.True(t, canSkipWrite(writeCacheKey(testStore, hash), false, staleCutoff(testStore, false)), "%s must be in the write cache", hash)
 	}
 	_, age := queryRow(t, fresh)
 	require.False(t, isRefreshed(age), "fresh row must not be written")
-	assert.False(t, canSkipWrite(testStore, writeCacheKey(testStore, fresh), false), "fresh row must not be in the write cache")
+	assert.False(t, canSkipWrite(writeCacheKey(testStore, fresh), false, staleCutoff(testStore, false)), "fresh row must not be in the write cache")
 
 	// Age all rows behind the cache. The next touch skips the written rows and
 	// refreshes the row that was not in the cache.
@@ -188,4 +190,44 @@ func TestBulkTouchMixedBatchRecordsWrittenRows(t *testing.T) {
 		_, age := queryRow(t, hash)
 		assert.False(t, isRefreshed(age), "%s must be skipped by the write cache", hash)
 	}
+}
+
+// A touch must not be lost when another writer holds the SQLite lock for a
+// short time.
+func TestTouchRetriesWhenDatabaseIsLocked(t *testing.T) {
+	path := t.TempDir() + "/test.db"
+
+	sqlDB, err := sql.Open("sqlite3", path+"?_busy_timeout=0")
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	goose.SetLogger(goose.NopLogger())
+	require.NoError(t, goose.SetDialect("sqlite"))
+	require.NoError(t, goose.Up(sqlDB, "../../migrations/sqlite"))
+	db.SetForTesting(sqlDB, t.Cleanup)
+
+	other, err := sql.Open("sqlite3", path+"?_busy_timeout=0")
+	require.NoError(t, err)
+	t.Cleanup(func() { other.Close() })
+	other.SetMaxOpenConns(1)
+
+	conn, err := other.Conn(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(func() { conn.Close() })
+	_, err = conn.ExecContext(t.Context(), "BEGIN IMMEDIATE")
+	require.NoError(t, err)
+
+	released := make(chan struct{})
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		conn.ExecContext(t.Context(), "ROLLBACK")
+		close(released)
+	}()
+
+	hash := testHash(t)
+	Touch(testStore, hash, nil, true, true)
+	<-released
+
+	isCached, age := queryRow(t, hash)
+	assert.True(t, isCached)
+	assert.Less(t, age, time.Minute)
 }
