@@ -74,7 +74,7 @@ func init() {
 					ctx, cancel := context.WithTimeout(context.Background(), timeout)
 					defer cancel()
 
-					_, hashes, err := GetStreamsFromIndexers(ctx, job.ctx, job.contentType, job.streamId)
+					_, hashes, err := GetStreamsFromIndexers(ctx, job.ctx, job.contentType, job.streamId, func() {})
 					if err != nil {
 						job.ctx.Log.Warn("background Torz indexer refresh failed", "error", err, "sid", job.streamId)
 					} else {

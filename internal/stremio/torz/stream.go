@@ -86,7 +86,9 @@ type indexerSearchQuery struct {
 
 var torrentFetchPool = pond.NewPool(20)
 
-func GetStreamsFromIndexers(reqCtx context.Context, ctx *Ctx, stremType, stremId string) ([]WrappedStream, []string, error) {
+// awaitTorrentInfo is called before the found torrents are looked up in the
+// torrent info store, so pending writes to it can complete first.
+func GetStreamsFromIndexers(reqCtx context.Context, ctx *Ctx, stremType, stremId string, awaitTorrentInfo func()) ([]WrappedStream, []string, error) {
 	if len(ctx.Indexers) == 0 {
 		return []WrappedStream{}, []string{}, nil
 	}
@@ -304,6 +306,7 @@ func GetStreamsFromIndexers(reqCtx context.Context, ctx *Ctx, stremType, stremId
 		}
 	}
 
+	awaitTorrentInfo()
 	tInfoByHash, err := torrent_info.GetByHashes(hashes)
 	if err != nil {
 		return nil, nil, err

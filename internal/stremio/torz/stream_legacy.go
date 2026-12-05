@@ -202,6 +202,9 @@ func handleStreamLegacy(w http.ResponseWriter, r *http.Request) {
 
 	eud := ud.GetEncoded()
 
+	// pullWg tracks the synchronous buddy pull: the hash listing and the
+	// torrent info lookups wait for it, the indexer searches do not.
+	var pullWg sync.WaitGroup
 	pulledHashes := []string{}
 	nsid, err := torrent_stream.NormalizeStreamId(id)
 	if err == nil {
@@ -209,8 +212,10 @@ func handleStreamLegacy(w http.ResponseWriter, r *http.Request) {
 		if torzLazyPull {
 			go buddy.PullTorrentsByStremId(cleanSId, "")
 		} else {
-			hashes := buddy.PullTorrentsByStremId(cleanSId, "")
-			pulledHashes = append(pulledHashes, hashes...)
+			pullWg.Go(func() {
+				hashes := buddy.PullTorrentsByStremId(cleanSId, "")
+				pulledHashes = append(pulledHashes, hashes...)
+			})
 		}
 
 		torznab_indexer_syncinfo.QueueJob(nsid.String())
@@ -223,8 +228,23 @@ func handleStreamLegacy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var wg sync.WaitGroup
+
+	var wrappedStreamsFromIndexers []WrappedStream
+	var hashesFromIndexers []string
+	var getStreamsFromIndexersError error
+	wg.Go(func() {
+		timeoutCtx, cancel := context.WithTimeout(r.Context(), config.Stremio.Torz.IndexerMaxTimeout)
+		defer cancel()
+		wrappedStreamsFromIndexers, hashesFromIndexers, getStreamsFromIndexersError = GetStreamsFromIndexers(timeoutCtx, ctx, contentType, id, pullWg.Wait)
+		log.Debug("fetched streams from indexers", "count", len(wrappedStreamsFromIndexers))
+	})
+
+	pullWg.Wait()
+
 	hashes, err := torrent_info.ListHashesByStremId(id)
 	if err != nil {
+		wg.Wait()
 		SendError(w, r, err)
 		return
 	}
@@ -243,23 +263,7 @@ func handleStreamLegacy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var wg sync.WaitGroup
-
-	var wrappedStreams []WrappedStream
-	var getStreamsError error
-	wg.Go(func() {
-		wrappedStreams, getStreamsError = getStreamsForHashesLegacy(contentType, id, hashes, nsid)
-	})
-
-	var wrappedStreamsFromIndexers []WrappedStream
-	var hashesFromIndexers []string
-	var getStreamsFromIndexersError error
-	wg.Go(func() {
-		timeoutCtx, cancel := context.WithTimeout(r.Context(), config.Stremio.Torz.IndexerMaxTimeout)
-		defer cancel()
-		wrappedStreamsFromIndexers, hashesFromIndexers, getStreamsFromIndexersError = GetStreamsFromIndexers(timeoutCtx, ctx, contentType, id)
-		log.Debug("fetched streams from indexers", "count", len(wrappedStreamsFromIndexers))
-	})
+	wrappedStreams, getStreamsError := getStreamsForHashesLegacy(contentType, id, hashes, nsid)
 
 	wg.Wait()
 
