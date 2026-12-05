@@ -259,6 +259,8 @@ func (ud *UserDataStores) CheckMagnet(params *store.CheckMagnetParams, log *logg
 
 		wg.Go(func() {
 			if s.Store == nil {
+				res.m.Lock()
+				defer res.m.Unlock()
 				res.Err[idx] = errors.New("invalid userdata, invalid store")
 				res.HasErr = true
 				return
@@ -272,17 +274,16 @@ func (ud *UserDataStores) CheckMagnet(params *store.CheckMagnetParams, log *logg
 			cmParams.APIKey = s.AuthToken
 			cmRes, err := s.Store.CheckMagnet(cmParams)
 			storeCode := strings.ToUpper(string(s.Store.GetName().Code()))
+
+			res.m.Lock()
+			defer res.m.Unlock()
+
 			if err != nil {
 				log.Warn("failed to check magnet", "error", err, "store.name", s.Store.GetName())
-				res.m.Lock()
 				res.Err[idx] = err
 				res.HasErr = true
 				res.HasErrByStoreCode[storeCode] = struct{}{}
-				res.m.Unlock()
 			} else {
-				res.m.Lock()
-				defer res.m.Unlock()
-
 				for _, item := range cmRes.Items {
 					if _, found := res.ByHash[item.Hash]; !found && item.Status == store.MagnetStatusCached {
 						res.ByHash[item.Hash] = storeCode
@@ -366,6 +367,8 @@ func (ud *UserDataStores) CheckNewz(params *store.CheckNewzParams, log *logger.L
 
 		wg.Go(func() {
 			if s.Store == nil {
+				res.m.Lock()
+				defer res.m.Unlock()
 				res.Err[idx] = errors.New("invalid userdata, invalid store")
 				res.HasErr = true
 				return
@@ -376,15 +379,16 @@ func (ud *UserDataStores) CheckNewz(params *store.CheckNewzParams, log *logger.L
 			cnParams.APIKey = s.AuthToken
 			cnRes, err := s.Store.(store.NewzStore).CheckNewz(cnParams)
 			storeCode := strings.ToUpper(string(s.Store.GetName().Code()))
+
+			res.m.Lock()
+			defer res.m.Unlock()
+
 			if err != nil {
 				log.Warn("failed to check magnet", "error", err, "store.name", s.Store.GetName())
 				res.Err[idx] = err
 				res.HasErr = true
 				res.HasErrByStoreCode.Add(storeCode)
 			} else {
-				res.m.Lock()
-				defer res.m.Unlock()
-
 				for _, item := range cnRes.Items {
 					if _, found := res.ByHash[item.Hash]; !found && item.Status == store.NewzStatusCached {
 						res.ByHash[item.Hash] = storeCode
