@@ -18,6 +18,7 @@ export type TorznabIndexer = {
 };
 
 export type TorznabIndexerSettings = {
+  auto_pages?: boolean;
   limit?: number;
   max_pages?: number;
   pagination?: boolean;
