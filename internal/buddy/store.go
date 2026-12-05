@@ -131,11 +131,13 @@ func BulkTrackMagnet(s store.Store, tInfos []TorrentInfoInput, cached map[string
 	}
 }
 
+var checkMagnetSIdRegex = regexp.MustCompile("^tt[0-9]+(:[0-9]{1,2}:[0-9]{1,3})?$")
+
 // CheckMagnet answers from the local magnet cache and refreshes stale or
 // missing hashes from Buddy or the peer. With statusOnly, locally cached
 // items carry no file list.
 func CheckMagnet(s store.Store, hashes []string, storeToken string, clientIp string, sid string, checkPeer bool, statusOnly bool) (*store.CheckMagnetData, error) {
-	if matched, err := regexp.MatchString("^tt[0-9]+(:[0-9]{1,2}:[0-9]{1,3})?$", sid); err != nil || !matched {
+	if !checkMagnetSIdRegex.MatchString(sid) {
 		sid = ""
 	}
 
@@ -156,15 +158,12 @@ func CheckMagnet(s store.Store, hashes []string, storeToken string, clientIp str
 		mcByHash[mc.Hash] = mc
 	}
 
-	magnetByHash := map[string]core.MagnetLink{}
-
 	staleOrMissingHashes := []string{}
 	for _, hash := range hashes {
 		magnet, err := core.ParseMagnetLink(hash)
 		if err != nil {
 			continue
 		}
-		magnetByHash[magnet.Hash] = magnet
 		if mc, ok := mcByHash[magnet.Hash]; ok && !mc.IsStale() {
 			item := store.CheckMagnetDataItem{
 				Hash:   magnet.Hash,

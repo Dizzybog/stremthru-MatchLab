@@ -35,9 +35,9 @@ func fetchErrorLevel(r *http.Request, err error) logger.Level {
 }
 
 func dedupeStreams(allStreams []WrappedStream) []WrappedStream {
-	hashSeen := map[string]struct{}{}
+	hashSeen := make(map[string]struct{}, len(allStreams))
 
-	streams := []WrappedStream{}
+	streams := make([]WrappedStream, 0, len(allStreams))
 	for i := range allStreams {
 		s := allStreams[i]
 		if s.r != nil && s.r.Hash != "" {
