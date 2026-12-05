@@ -262,14 +262,15 @@ func scanTouchRows(query string, args []any) (map[string]struct{}, error) {
 
 // recordWrites updates the in-memory caches after a touch. A written row is
 // fresh now. A row that was not written is fresh too, but its real modified_at
-// is not known, so it gets no entry.
+// is not known, so it gets no entry. The read cache can hold a stale copy of
+// either row, so the read cache entry is removed in both cases.
 func recordWrites(storeCode store.StoreCode, hashes []string, isCached bool, written map[string]struct{}) {
 	now := time.Now()
 	for _, hash := range hashes {
 		key := writeCacheKey(storeCode, hash)
+		magnetInfoByHashCache.Remove(key)
 		if _, ok := written[hash]; ok {
 			prevWriteCache.Add(key, prevWrite{IsCached: isCached, WrittenAt: now})
-			magnetInfoByHashCache.Remove(key)
 		} else {
 			prevWriteCache.Remove(key)
 		}

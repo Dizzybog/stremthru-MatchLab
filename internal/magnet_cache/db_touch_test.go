@@ -150,6 +150,37 @@ func TestTouchSkipsAfterWrite(t *testing.T) {
 	}
 }
 
+// A reader can put a stale copy in the read cache after another writer
+// refreshed the row. The touch then writes nothing, and it must still drop the
+// stale copy. Otherwise every read sees a stale row until the copy expires.
+func TestTouchWithoutWriteDropsStaleReadCache(t *testing.T) {
+	for fnName, touch := range touchFns {
+		t.Run(fnName, func(t *testing.T) {
+			setupTestDB(t)
+			hash := testHash(t)
+			insertRow(t, hash, false, 1*time.Hour)
+
+			key := writeCacheKey(testStore, hash)
+			magnetInfoByHashCache.Add(key, MagnetCache{
+				Store:      testStore,
+				Hash:       hash,
+				IsCached:   false,
+				ModifiedAt: db.Timestamp{Time: time.Now().Add(-9 * time.Hour)},
+			})
+			t.Cleanup(func() { magnetInfoByHashCache.Remove(key) })
+
+			touch(hash, false) // fresh in the DB, so no write
+			_, age := queryRow(t, hash)
+			require.False(t, isRefreshed(age))
+
+			mcs, err := GetByHashes(testStore, []string{hash}, "")
+			require.NoError(t, err)
+			require.Len(t, mcs, 1)
+			assert.False(t, mcs[0].IsStale(), "read must not return the stale copy")
+		})
+	}
+}
+
 // SQLite stores modified_at in whole seconds. A cutoff with a fraction makes
 // IsStale and the touch WHERE clause disagree for up to one second.
 func TestStaleCutoffIsWholeSecond(t *testing.T) {
