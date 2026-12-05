@@ -300,6 +300,7 @@ function TorznabIndexerFormSheet({
       rate_limit_config_id: editItem?.rate_limit_config_id ?? "",
       scrape_feed: editItem?.scrape_feed ?? false,
       search_mode: editItem?.search_mode ?? "auto",
+      settings_auto_pages: editItem?.settings?.auto_pages ?? false,
       settings_limit: String(editItem?.settings?.limit || ""),
       settings_max_pages: String(editItem?.settings?.max_pages || ""),
       settings_pagination: editItem?.settings?.pagination ?? false,
@@ -464,14 +465,31 @@ function TorznabIndexerFormSheet({
                       <field.Checkbox label="Pagination (fetch more pages with offset)" />
                     )}
                   </form.AppField>
-                  <form.AppField name="settings_max_pages">
+                  <form.AppField name="settings_auto_pages">
                     {(field) => (
                       <form.Subscribe
                         selector={(o) => o.values.settings_pagination}
                       >
                         {(pagination) => (
-                          <field.Input
+                          <field.Checkbox
                             disabled={!pagination}
+                            label="Auto Max Pages (until a page is empty or brings nothing new)"
+                          />
+                        )}
+                      </form.Subscribe>
+                    )}
+                  </form.AppField>
+                  <form.AppField name="settings_max_pages">
+                    {(field) => (
+                      <form.Subscribe
+                        selector={(o) =>
+                          o.values.settings_pagination &&
+                          !o.values.settings_auto_pages
+                        }
+                      >
+                        {(enabled) => (
+                          <field.Input
+                            disabled={!enabled}
                             label="Max Pages (default: 3)"
                             max={10}
                             min={0}
@@ -498,11 +516,13 @@ function TorznabIndexerFormSheet({
 }
 
 function toSettings(value: {
+  settings_auto_pages: boolean;
   settings_limit: string;
   settings_max_pages: string;
   settings_pagination: boolean;
 }): TorznabIndexerSettings {
   return {
+    auto_pages: value.settings_pagination && value.settings_auto_pages,
     limit: Number(value.settings_limit) || 0,
     max_pages: Number(value.settings_max_pages) || 0,
     pagination: value.settings_pagination,

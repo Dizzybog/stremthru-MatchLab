@@ -74,16 +74,28 @@ func TestSearchPaginatesUpToMaxPages(t *testing.T) {
 	assert.Equal(t, []string{"", "10", "20"}, []string{f.queries[0].Get("offset"), f.queries[1].Get("offset"), f.queries[2].Get("offset")})
 }
 
-func TestSearchStopsAtShortPage(t *testing.T) {
+func TestSearchContinuesPastShortPageUntilEmpty(t *testing.T) {
 	f := &fakeIndexer{total: 15}
 	assert.Len(t, search(t, Settings{Limit: 10, Pagination: true, MaxPages: 5}, f, nil), 15)
-	assert.Len(t, f.queries, 2)
+	assert.Equal(t, []string{"", "10", "20"}, []string{f.queries[0].Get("offset"), f.queries[1].Get("offset"), f.queries[2].Get("offset")})
+}
+
+func TestSearchAutoPagesIgnoresMaxPages(t *testing.T) {
+	f := &fakeIndexer{total: 95}
+	assert.Len(t, search(t, Settings{Limit: 10, Pagination: true, MaxPages: 2, AutoPages: true}, f, nil), 95)
+	assert.Len(t, f.queries, 11)
+}
+
+func TestSearchAutoPagesStopsAtCeiling(t *testing.T) {
+	f := &fakeIndexer{total: 1 << 20}
+	assert.Len(t, search(t, Settings{Limit: 1, Pagination: true, AutoPages: true}, f, nil), AutoPagesCeiling)
 }
 
 func TestSearchUsesFirstPageSizeWhenLimitUnset(t *testing.T) {
 	f := &fakeIndexer{total: 12}
 	assert.Len(t, search(t, Settings{Pagination: true}, f, nil), 12)
 	assert.Equal(t, "5", f.queries[1].Get("offset"))
+	assert.Equal(t, "10", f.queries[2].Get("offset"))
 }
 
 func TestSearchStopsWhenIndexerIgnoresOffset(t *testing.T) {
