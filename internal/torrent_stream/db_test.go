@@ -1,6 +1,8 @@
 package torrent_stream
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -36,4 +38,30 @@ func TestNormalizeImportedStreamIdentity(t *testing.T) {
 	assert.Empty(t, external.SId)
 	assert.Empty(t, external.ASId)
 	assert.Equal(t, original.Path, external.Path)
+}
+
+func TestFilesScanClipsSlices(t *testing.T) {
+	items := make([]string, 5)
+	for i := range items {
+		items[i] = fmt.Sprintf(`{"i":%d,"p":"/dir/file%d.mkv","s":100,"mi":{"audio":[{},{},{},{},{}]}}`, i, i)
+	}
+
+	var files Files
+	assert.NoError(t, files.Scan("["+strings.Join(items, ",")+"]"))
+
+	assert.Len(t, files, 5)
+	// json.Unmarshal leaves cap 8 for 5 elements. Clone can round up to the
+	// allocator size class, but not by a full element.
+	assert.LessOrEqual(t, cap(files), len(files)+1)
+	for _, f := range files {
+		assert.Len(t, f.MediaInfo.Audio, 5)
+		assert.LessOrEqual(t, cap(f.MediaInfo.Audio), len(f.MediaInfo.Audio)+1)
+	}
+}
+
+func TestFilesScanEmptyPath(t *testing.T) {
+	var files Files
+	assert.NoError(t, files.Scan(`[{"i":0,"p":"","s":0}]`))
+	assert.NotNil(t, files)
+	assert.Len(t, files, 0)
 }

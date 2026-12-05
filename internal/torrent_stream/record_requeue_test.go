@@ -59,7 +59,7 @@ func TestRecordRequeuesOnlyChangedTorrents(t *testing.T) {
 	markMapped(t, hash)
 
 	// Bypass the in-memory write cache, as after its expiry or a restart.
-	prevRecordCache.Remove(hash + ":/Example.S01E01.mkv")
+	prevRecordCache.Remove(prevRecordCacheKey(hash + ":/Example.S01E01.mkv"))
 	require.NoError(t, Record([]InsertData{item(1000)}, false))
 	pending, again := mappingState(t, hash)
 	require.False(t, pending, "an unchanged file keeps the mapping")

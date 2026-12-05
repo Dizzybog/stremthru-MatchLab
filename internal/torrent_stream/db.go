@@ -110,7 +110,34 @@ func (files *Files) Scan(value any) error {
 	if len(*files) == 1 && (*files)[0].Path == "" {
 		*files = (*files)[:0]
 	}
+	files.clip()
 	return nil
+}
+
+// json.Unmarshal grows slices geometrically, and cached values keep the whole
+// backing array. Copy into slices of the exact length.
+func (files *Files) clip() {
+	if len(*files) > 0 && cap(*files) > len(*files) {
+		*files = slices.Clone(*files)
+	}
+	for i := range *files {
+		mi := (*files)[i].MediaInfo
+		if mi == nil {
+			continue
+		}
+		mi.Audio = clipSlice(mi.Audio)
+		mi.Subtitle = clipSlice(mi.Subtitle)
+	}
+}
+
+func clipSlice[S ~[]E, E any](s S) S {
+	if cap(s) == len(s) {
+		return s
+	}
+	if len(s) == 0 {
+		return nil
+	}
+	return slices.Clone(s)
 }
 
 func _hasActualPath(f store.MagnetFile) bool {
@@ -739,6 +766,13 @@ type prevRecordData struct {
 	Fingerprint uint64
 }
 
+// The cache only needs to identify a row, so it is keyed by a 128-bit hash of
+// "hash:path" instead of the full string.
+func prevRecordCacheKey(key string) string {
+	b := xxh3.HashString128(key).Bytes()
+	return string(b[:])
+}
+
 var prevRecordCache = cache.NewLRUCache[prevRecordData](&cache.CacheConfig{
 	Name:     "torrent_stream:prev_record",
 	Lifetime: 4 * time.Hour,
@@ -838,7 +872,7 @@ func Record(items []InsertData, discardIdx bool) error {
 				fpBuf.WriteString(strconv.FormatBool(item.MediaInfo != nil))
 				fingerprint := xxh3.Hash(fpBuf.Bytes())
 				var prev prevRecordData
-				if prevRecordCache.Get(key, &prev) && (prev.Source == item.Source || prev.Source == "dht" || prev.Source == "tor" || prev.Fingerprint == fingerprint) {
+				if prevRecordCache.Get(prevRecordCacheKey(key), &prev) && (prev.Source == item.Source || prev.Source == "dht" || prev.Source == "tor" || prev.Fingerprint == fingerprint) {
 					writeCacheHitCount.Add(1)
 					count--
 					continue
@@ -871,7 +905,7 @@ func Record(items []InsertData, discardIdx bool) error {
 		} else {
 			log.Debug("recorded torrent stream", "count", count, "changed_torrents", len(changed))
 			for key, data := range recordDataByKey {
-				prevRecordCache.Add(key, data)
+				prevRecordCache.Add(prevRecordCacheKey(key), data)
 			}
 			// Unchanged rows are untouched in the database, so their cached
 			// file lists stay valid.
