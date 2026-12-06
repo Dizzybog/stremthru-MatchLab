@@ -347,6 +347,27 @@ var query_is_enabled = fmt.Sprintf(
 	db.BooleanFalse,
 )
 
+// IsFeedOnly reports an indexer switched off while it still scrapes its feed:
+// it searches titles found in feeds, never titles queued by requests.
+func (i *TorznabIndexer) IsFeedOnly() bool {
+	return i.Disabled && i.ScrapeFeed
+}
+
+// GetAllSearching returns the enabled and the feed-only indexers.
+func GetAllSearching() ([]TorznabIndexer, error) {
+	indexers, err := GetAll()
+	if err != nil {
+		return nil, err
+	}
+	searching := indexers[:0]
+	for _, indexer := range indexers {
+		if !indexer.Disabled || indexer.ScrapeFeed {
+			searching = append(searching, indexer)
+		}
+	}
+	return searching, nil
+}
+
 func IsEnabled(id int64) bool {
 	var one int
 	err := db.QueryRow(query_is_enabled, id).Scan(&one)

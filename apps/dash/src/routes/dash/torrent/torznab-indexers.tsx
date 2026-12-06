@@ -187,7 +187,7 @@ const columns: ColumnDef<TorznabIndexer>[] = [
             <TooltipContent>
               {item.disabled
                 ? item.scrape_feed
-                  ? "Enable search and queue (feed scraping is on)"
+                  ? "Feed only: searches feed titles, ignores requests. Click to enable fully"
                   : "Enable"
                 : "Disable search and queue"}
             </TooltipContent>
