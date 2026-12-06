@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestGetUnplayableAnimeHashes(t *testing.T) {
+func TestGetUnplayableHashes(t *testing.T) {
 	setupTestDB(t)
 
 	insert := func(hash string, files ts.Files) {
@@ -25,6 +25,7 @@ func TestGetUnplayableAnimeHashes(t *testing.T) {
 	mapped := strings.Repeat("d", 40)
 	single := strings.Repeat("e", 40)
 	pending := strings.Repeat("f", 40)
+	noVideo := strings.Repeat("c", 40)
 	batch := ts.Files{
 		{Idx: 0, Path: "/Example - 01.mkv", Size: 512},
 		{Idx: 1, Path: "/Example - 02.mkv", Size: 512},
@@ -33,10 +34,17 @@ func TestGetUnplayableAnimeHashes(t *testing.T) {
 	insert(mapped, batch)
 	insert(single, ts.Files{{Idx: 0, Path: "/Example Movie.mkv", Size: 512}, {Idx: 1, Path: "/Example Movie.ass", Size: 1}})
 	insert(pending, batch)
+	insert(noVideo, ts.Files{{Idx: 0, Path: "/Example.part1.rar", Size: 512}, {Idx: 1, Path: "/Example.nfo", Size: 1}})
 	_, err := db.Exec("UPDATE torrent_info SET matchlab_mapped_at = "+db.CurrentTimestamp+" WHERE hash IN (?, ?)", mapped, single)
 	require.NoError(t, err)
 
-	hidden, err := GetUnplayableAnimeHashes([]string{mapped, single, pending})
+	all := []string{mapped, single, pending, noVideo}
+	hidden, err := GetUnplayableHashes(all, true)
 	require.NoError(t, err)
-	require.Equal(t, map[string]bool{mapped: true}, hidden)
+	require.Equal(t, map[string]bool{mapped: true, noVideo: true}, hidden)
+
+	// Movies and other non-episode requests hide only torrents without video.
+	hidden, err = GetUnplayableHashes(all, false)
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{noVideo: true}, hidden)
 }

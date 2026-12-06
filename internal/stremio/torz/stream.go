@@ -569,30 +569,25 @@ func GetStreamsForHashes(stremType, stremId string, hashes []string, nsid *torre
 	if err != nil {
 		return nil, err
 	}
-	// The presence check only decides whether to hide an unmatched torrent
-	// of a regular series episode, and reads every file row of each torrent.
-	// Run it only there, and only for torrents without a matched file.
+	// A regular series episode hides every unmatched torrent with known
+	// files. Both checks run only for torrents without a matched file.
 	needsFilePresence := !nsid.IsAnime && nsid.IsSeries() && nsid.Episode != ""
-	// An anime episode hides an unmatched torrent only once MatchLab has
-	// mapped it and it holds more than one video: a pending torrent may still
-	// get a mapping, and a single video is played as is.
-	needsAnimeCheck := nsid.IsAnime && nsid.Episode != ""
+	// Other requests hide an unmatched torrent whose known files hold no
+	// video; an anime episode also hides a mapped multi-video torrent.
 	filePresence := map[string]bool{}
-	if needsFilePresence || needsAnimeCheck {
-		unmatched := make([]string, 0, len(hashes))
-		for _, hash := range hashes {
-			if _, ok := matchedFiles[hash]; !ok {
-				unmatched = append(unmatched, hash)
-			}
+	unmatched := make([]string, 0, len(hashes))
+	for _, hash := range hashes {
+		if _, ok := matchedFiles[hash]; !ok {
+			unmatched = append(unmatched, hash)
 		}
-		if needsAnimeCheck {
-			filePresence, err = torrent_info.GetUnplayableAnimeHashes(unmatched)
-		} else {
-			filePresence, err = torrent_stream.GetHashesWithFiles(unmatched)
-		}
-		if err != nil {
-			return nil, err
-		}
+	}
+	if needsFilePresence {
+		filePresence, err = torrent_stream.GetHashesWithFiles(unmatched)
+	} else {
+		filePresence, err = torrent_info.GetUnplayableHashes(unmatched, nsid.IsAnime && nsid.Episode != "")
+	}
+	if err != nil {
+		return nil, err
 	}
 
 	wrappedStreams := make([]WrappedStream, 0, len(hashes))
@@ -605,8 +600,8 @@ func GetStreamsForHashes(stremType, stremId string, hashes []string, nsid *torre
 		var file *torrent_stream.File
 		if match, ok := matchedFiles[hash]; ok {
 			file = &match
-		} else if (needsFilePresence || needsAnimeCheck) && filePresence[hash] {
-			// Files exist, but MatchLab has not produced a matching SID yet.
+		} else if filePresence[hash] {
+			// Files exist, but none can serve this request yet.
 			// Never guess the episode synchronously from a season pack.
 			log.Trace("skipping torrent: awaiting matching file mapping", "hash", tInfo.Hash, "sid", stremId)
 			continue
