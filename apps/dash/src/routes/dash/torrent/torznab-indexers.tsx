@@ -3,6 +3,7 @@ import { ColumnDef, createColumnHelper } from "@tanstack/react-table";
 import {
   CheckCircle,
   ChevronRight,
+  MinusCircle,
   Pencil,
   Plus,
   Power,
@@ -109,8 +110,16 @@ const columns: ColumnDef<TorznabIndexer>[] = [
     header: "Scrape Feed",
   }),
   col.accessor("disabled", {
-    cell: ({ getValue }) => {
+    cell: ({ getValue, row }) => {
       const disabled = getValue();
+      if (disabled && row.original.scrape_feed) {
+        return (
+          <span className="flex items-center gap-1 text-yellow-500">
+            <MinusCircle className="size-4" />
+            Feed Only
+          </span>
+        );
+      }
       return disabled ? (
         <span className="flex items-center gap-1 text-red-500">
           <XCircle className="size-4" />
@@ -165,12 +174,22 @@ const columns: ColumnDef<TorznabIndexer>[] = [
                 variant="ghost"
               >
                 <Power
-                  className={item.disabled ? "text-red-500" : "text-green-500"}
+                  className={
+                    item.disabled
+                      ? item.scrape_feed
+                        ? "text-yellow-500"
+                        : "text-red-500"
+                      : "text-green-500"
+                  }
                 />
               </Button>
             </TooltipTrigger>
             <TooltipContent>
-              {item.disabled ? "Enable" : "Disable"}
+              {item.disabled
+                ? item.scrape_feed
+                  ? "Enable search and queue (feed scraping is on)"
+                  : "Enable"
+                : "Disable search and queue"}
             </TooltipContent>
           </Tooltip>
           <Tooltip>

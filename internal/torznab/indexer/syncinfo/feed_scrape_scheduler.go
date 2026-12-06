@@ -48,7 +48,8 @@ type feedScrapeResult struct {
 }
 
 // This is deliberately separate from the on-demand, SID-based indexer sync.
-// Only explicitly opted-in, enabled indexers are polled.
+// Only explicitly opted-in indexers are polled, whether or not their power
+// toggle is on: the toggle only gates sync queueing and searching.
 var _ = job.NewScheduler(&job.SchedulerConfig[struct{}]{
 	Id:                feedScrapeSchedulerId,
 	Title:             "Scrape Torznab Feeds",
@@ -65,9 +66,11 @@ var _ = job.NewScheduler(&job.SchedulerConfig[struct{}]{
 		// Do not begin an ingestion batch while a MatchLab reset is active.
 		db.WaitForMaintenance()
 
-		indexers, err := torznab_indexer.GetAllEnabled()
+		// The power toggle only stops sync queueing and searching. Feed
+		// scraping follows its own opt-in, so a disabled indexer still scrapes.
+		indexers, err := torznab_indexer.GetAll()
 		if err != nil {
-			log.Error("failed to list enabled feed indexers", "error", err)
+			log.Error("failed to list feed indexers", "error", err)
 			return err
 		}
 		var optedIn []*torznab_indexer.TorznabIndexer
@@ -77,12 +80,12 @@ var _ = job.NewScheduler(&job.SchedulerConfig[struct{}]{
 			}
 		}
 		if len(optedIn) == 0 {
-			log.Debug("no indexers configured for feed scraping", "enabled_indexers", len(indexers))
+			log.Debug("no indexers configured for feed scraping", "indexers", len(indexers))
 			return nil
 		}
 
 		log.Info("torznab feed scrape cycle started",
-			"indexers", len(optedIn), "enabled_indexers", len(indexers),
+			"indexers", len(optedIn), "all_indexers", len(indexers),
 			"interval", feedScrapeInterval.String(), "default_max_items_per_indexer", feedScrapeMaxItems)
 
 		var completed, failed, skipped, fetched, eligible, rejected atomic.Int64
@@ -130,16 +133,16 @@ func scrapeTorznabFeed(indexer *torznab_indexer.TorznabIndexer, log *logger.Logg
 			"duration", result.duration.String())
 	}()
 
-	// The checkbox or global enabled state can change between scheduling
+	// The opt-in can change between scheduling
 	// and execution; respect any such change before making HTTP requests.
 	current, err := torznab_indexer.GetById(indexer.Id)
 	if err != nil {
 		log.Error("failed to refresh feed indexer", "indexer_id", indexer.Id, "indexer", indexer.Name, "error", err)
 		return result
 	}
-	if current == nil || current.Disabled || !current.ScrapeFeed {
+	if current == nil || !current.ScrapeFeed {
 		result.status = "skipped"
-		log.Info("feed scrape skipped: indexer disabled or opt-in removed", "indexer_id", indexer.Id, "indexer", indexer.Name)
+		log.Info("feed scrape skipped: opt-in removed", "indexer_id", indexer.Id, "indexer", indexer.Name)
 		return result
 	}
 	indexer = current
@@ -262,9 +265,9 @@ func scrapeTorznabFeed(indexer *torznab_indexer.TorznabIndexer, log *logger.Logg
 			log.Error("failed to recheck feed indexer before saving", "indexer_id", indexer.Id, "indexer", indexer.Name, "error", err)
 			return result
 		}
-		if updated == nil || updated.Disabled || !updated.ScrapeFeed {
+		if updated == nil || !updated.ScrapeFeed {
 			result.status = "skipped"
-			log.Info("feed scrape save skipped: indexer disabled", "indexer_id", indexer.Id, "indexer", indexer.Name)
+			log.Info("feed scrape save skipped: opt-in removed", "indexer_id", indexer.Id, "indexer", indexer.Name)
 			return result
 		}
 		saveStarted := time.Now()
