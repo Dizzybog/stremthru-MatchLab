@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,6 +51,10 @@ func getStreamsForHashesLegacy(stremType, stremId string, hashes []string, nsid 
 
 		var file *torrent_stream.File
 		if files, ok := filesByHashes[hash]; ok {
+			if len(files) > 0 && !slices.ContainsFunc(files, func(f torrent_stream.File) bool { return f.IsVideo() }) {
+				log.Trace("skipping torrent: no video file", "hash", tInfo.Hash, "sid", stremId)
+				continue
+			}
 			idToMatch := stremId
 			if nsid.IsAnime {
 				if nsid.Id == "" {
