@@ -29,8 +29,7 @@ var noTorrentInfo = !config.Feature.HasTorz()
 
 // supports imdb or anidb
 func PullTorrentsByStremId(sid string, originInstanceId string) []string {
-	// Read-only covers every caller, including peers listing torrents from us.
-	if config.Torz.ReadOnly || noTorrentInfo || PullPeer == nil || PullPeer.IsHaltedCheckMagnet() || !tss.ShouldPull(sid) {
+	if noTorrentInfo || PullPeer == nil || PullPeer.IsHaltedCheckMagnet() || !tss.ShouldPull(sid) {
 		return nil
 	}
 

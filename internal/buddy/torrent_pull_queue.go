@@ -39,7 +39,7 @@ func init() {
 // QueuePullTorrentsByStremId is deliberately non-blocking. Existing stored
 // results are returned immediately; new peer results appear on the next read.
 func QueuePullTorrentsByStremId(sid string) {
-	if config.Torz.ReadOnly || !config.Feature.HasPerformance() {
+	if !config.Feature.HasPerformance() {
 		return
 	}
 	sid = torrent_stream.CleanStremId(sid)

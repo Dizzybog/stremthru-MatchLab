@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 export type TorznabIndexer = {
   created_at: string;
   disabled: boolean;
+  feed_only: boolean;
   id: number;
   name: string;
   only_anime: boolean;
