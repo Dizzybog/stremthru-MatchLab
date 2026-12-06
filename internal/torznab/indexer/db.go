@@ -67,9 +67,11 @@ type TorznabIndexer struct {
 	Disabled          bool
 	OnlyAnime         bool
 	ScrapeFeed        bool
-	Settings          db.JSONB[Settings]
-	CAt               db.Timestamp
-	UAt               db.Timestamp
+	// FeedOnly marks a disabled indexer that still searches feed titles.
+	FeedOnly bool
+	Settings db.JSONB[Settings]
+	CAt      db.Timestamp
+	UAt      db.Timestamp
 
 	apikey string
 }
@@ -243,6 +245,7 @@ var Column = struct {
 	Disabled          string
 	OnlyAnime         string
 	ScrapeFeed        string
+	FeedOnly          string
 	Settings          string
 	CAt               string
 	UAt               string
@@ -257,6 +260,7 @@ var Column = struct {
 	Disabled:          "disabled",
 	OnlyAnime:         "only_anime",
 	ScrapeFeed:        "scrape_feed",
+	FeedOnly:          "feed_only",
 	Settings:          "settings",
 	CAt:               "cat",
 	UAt:               "uat",
@@ -273,6 +277,7 @@ var columns = []string{
 	Column.Disabled,
 	Column.OnlyAnime,
 	Column.ScrapeFeed,
+	Column.FeedOnly,
 	Column.Settings,
 	Column.CAt,
 	Column.UAt,
@@ -305,7 +310,7 @@ func GetAll() ([]TorznabIndexer, error) {
 	items := []TorznabIndexer{}
 	for rows.Next() {
 		item := TorznabIndexer{}
-		if err := rows.Scan(&item.Id, &item.Type, &item.Name, &item.URL, &item.APIKey, &item.RateLimitConfigId, &item.SearchMode, &item.Disabled, &item.OnlyAnime, &item.ScrapeFeed, &item.Settings, &item.CAt, &item.UAt); err != nil {
+		if err := rows.Scan(&item.Id, &item.Type, &item.Name, &item.URL, &item.APIKey, &item.RateLimitConfigId, &item.SearchMode, &item.Disabled, &item.OnlyAnime, &item.ScrapeFeed, &item.FeedOnly, &item.Settings, &item.CAt, &item.UAt); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -331,7 +336,7 @@ func GetAllEnabled() ([]TorznabIndexer, error) {
 	items := []TorznabIndexer{}
 	for rows.Next() {
 		item := TorznabIndexer{}
-		if err := rows.Scan(&item.Id, &item.Type, &item.Name, &item.URL, &item.APIKey, &item.RateLimitConfigId, &item.SearchMode, &item.Disabled, &item.OnlyAnime, &item.ScrapeFeed, &item.Settings, &item.CAt, &item.UAt); err != nil {
+		if err := rows.Scan(&item.Id, &item.Type, &item.Name, &item.URL, &item.APIKey, &item.RateLimitConfigId, &item.SearchMode, &item.Disabled, &item.OnlyAnime, &item.ScrapeFeed, &item.FeedOnly, &item.Settings, &item.CAt, &item.UAt); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -347,10 +352,15 @@ var query_is_enabled = fmt.Sprintf(
 	db.BooleanFalse,
 )
 
-// IsFeedOnly reports an indexer switched off while it still scrapes its feed:
-// it searches titles found in feeds, never titles queued by requests.
+// IsFeedOnly reports a yellow indexer: it searches titles found in any feed,
+// never titles queued by requests, and scrapes its own feed if opted in.
 func (i *TorznabIndexer) IsFeedOnly() bool {
-	return i.Disabled && i.ScrapeFeed
+	return i.Disabled && i.FeedOnly
+}
+
+// IsActive reports an indexer that is not switched fully off (red).
+func (i *TorznabIndexer) IsActive() bool {
+	return !i.Disabled || i.FeedOnly
 }
 
 // GetAllSearching returns the enabled and the feed-only indexers.
@@ -361,7 +371,7 @@ func GetAllSearching() ([]TorznabIndexer, error) {
 	}
 	searching := indexers[:0]
 	for _, indexer := range indexers {
-		if !indexer.Disabled || indexer.ScrapeFeed {
+		if indexer.IsActive() {
 			searching = append(searching, indexer)
 		}
 	}
@@ -385,7 +395,7 @@ func GetById(id int64) (*TorznabIndexer, error) {
 	row := db.QueryRow(query_get_by_id, id)
 
 	item := TorznabIndexer{}
-	if err := row.Scan(&item.Id, &item.Type, &item.Name, &item.URL, &item.APIKey, &item.RateLimitConfigId, &item.SearchMode, &item.Disabled, &item.OnlyAnime, &item.ScrapeFeed, &item.Settings, &item.CAt, &item.UAt); err != nil {
+	if err := row.Scan(&item.Id, &item.Type, &item.Name, &item.URL, &item.APIKey, &item.RateLimitConfigId, &item.SearchMode, &item.Disabled, &item.OnlyAnime, &item.ScrapeFeed, &item.FeedOnly, &item.Settings, &item.CAt, &item.UAt); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
@@ -405,7 +415,7 @@ func GetByURL(url string) (*TorznabIndexer, error) {
 	row := db.QueryRow(query_get_by_url, url)
 
 	item := TorznabIndexer{}
-	if err := row.Scan(&item.Id, &item.Type, &item.Name, &item.URL, &item.APIKey, &item.RateLimitConfigId, &item.SearchMode, &item.Disabled, &item.OnlyAnime, &item.ScrapeFeed, &item.Settings, &item.CAt, &item.UAt); err != nil {
+	if err := row.Scan(&item.Id, &item.Type, &item.Name, &item.URL, &item.APIKey, &item.RateLimitConfigId, &item.SearchMode, &item.Disabled, &item.OnlyAnime, &item.ScrapeFeed, &item.FeedOnly, &item.Settings, &item.CAt, &item.UAt); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
@@ -490,16 +500,18 @@ func (i *TorznabIndexer) Update() error {
 	return err
 }
 
-var query_set_disabled = fmt.Sprintf(
-	`UPDATE %s SET %s = ?, %s = %s WHERE %s = ?`,
+var query_set_state = fmt.Sprintf(
+	`UPDATE %s SET %s = ?, %s = ?, %s = %s WHERE %s = ?`,
 	TableName,
 	Column.Disabled,
+	Column.FeedOnly,
 	Column.UAt, db.CurrentTimestamp,
 	Column.Id,
 )
 
-func SetDisabled(id int64, disabled bool) error {
-	_, err := db.Exec(query_set_disabled, disabled, id)
+// SetState sets the power state: enabled, feed-only or disabled.
+func SetState(id int64, disabled, feedOnly bool) error {
+	_, err := db.Exec(query_set_state, disabled, feedOnly, id)
 	return err
 }
 

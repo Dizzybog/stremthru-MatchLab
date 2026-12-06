@@ -112,7 +112,7 @@ const columns: ColumnDef<TorznabIndexer>[] = [
   col.accessor("disabled", {
     cell: ({ getValue, row }) => {
       const disabled = getValue();
-      if (disabled && row.original.scrape_feed) {
+      if (disabled && row.original.feed_only) {
         return (
           <span className="flex items-center gap-1 text-yellow-500">
             <MinusCircle className="size-4" />
@@ -161,12 +161,18 @@ const columns: ColumnDef<TorznabIndexer>[] = [
                         message: err.message,
                       };
                     },
-                    loading: item.disabled ? "Enabling..." : "Disabling...",
+                    loading: !item.disabled
+                      ? "Switching to feed scraping only..."
+                      : item.feed_only
+                        ? "Disabling..."
+                        : "Activating...",
                     success: {
                       closeButton: true,
-                      message: item.disabled
-                        ? "Enabled successfully!"
-                        : "Disabled successfully!",
+                      message: !item.disabled
+                        ? "Feed scraping only"
+                        : item.feed_only
+                          ? "Disabled successfully!"
+                          : "Activated successfully!",
                     },
                   });
                 }}
@@ -176,7 +182,7 @@ const columns: ColumnDef<TorznabIndexer>[] = [
                 <Power
                   className={
                     item.disabled
-                      ? item.scrape_feed
+                      ? item.feed_only
                         ? "text-yellow-500"
                         : "text-red-500"
                       : "text-green-500"
@@ -185,11 +191,11 @@ const columns: ColumnDef<TorznabIndexer>[] = [
               </Button>
             </TooltipTrigger>
             <TooltipContent>
-              {item.disabled
-                ? item.scrape_feed
-                  ? "Feed only: searches feed titles, ignores requests. Click to enable fully"
-                  : "Enable"
-                : "Disable search and queue"}
+              {!item.disabled
+                ? "Active. Click for feed scraping only"
+                : item.feed_only
+                  ? "Feed scraping only: searches feed titles, ignores requests. Click to disable"
+                  : "Disabled. Click to activate"}
             </TooltipContent>
           </Tooltip>
           <Tooltip>

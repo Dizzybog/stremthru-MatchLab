@@ -59,7 +59,7 @@ var _ = job.NewScheduler(&job.SchedulerConfig[JobData]{
 				return false
 			}
 
-			if current, err := torznab_indexer.GetById(indexer.Id); err != nil || current == nil || (current.Disabled && !current.ScrapeFeed) {
+			if current, err := torznab_indexer.GetById(indexer.Id); err != nil || current == nil || !current.IsActive() {
 				log.Info("indexer disabled, stopping", "indexer", indexer.Name)
 				return false
 			}

@@ -75,7 +75,7 @@ var _ = job.NewScheduler(&job.SchedulerConfig[struct{}]{
 		}
 		var optedIn []*torznab_indexer.TorznabIndexer
 		for i := range indexers {
-			if indexers[i].ScrapeFeed {
+			if indexers[i].ScrapeFeed && indexers[i].IsActive() {
 				optedIn = append(optedIn, &indexers[i])
 			}
 		}
@@ -140,7 +140,7 @@ func scrapeTorznabFeed(indexer *torznab_indexer.TorznabIndexer, log *logger.Logg
 		log.Error("failed to refresh feed indexer", "indexer_id", indexer.Id, "indexer", indexer.Name, "error", err)
 		return result
 	}
-	if current == nil || !current.ScrapeFeed {
+	if current == nil || !current.ScrapeFeed || !current.IsActive() {
 		result.status = "skipped"
 		log.Info("feed scrape skipped: opt-in removed", "indexer_id", indexer.Id, "indexer", indexer.Name)
 		return result
@@ -265,7 +265,7 @@ func scrapeTorznabFeed(indexer *torznab_indexer.TorznabIndexer, log *logger.Logg
 			log.Error("failed to recheck feed indexer before saving", "indexer_id", indexer.Id, "indexer", indexer.Name, "error", err)
 			return result
 		}
-		if updated == nil || !updated.ScrapeFeed {
+		if updated == nil || !updated.ScrapeFeed || !updated.IsActive() {
 			result.status = "skipped"
 			log.Info("feed scrape save skipped: opt-in removed", "indexer_id", indexer.Id, "indexer", indexer.Name)
 			return result

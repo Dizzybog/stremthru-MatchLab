@@ -6,15 +6,15 @@ Everything StremThru already does works the same here: stores, proxy, Stremio ad
 
 ## What the fork adds
 
-| Feature                                     | What it does                                                                                                        | How to turn it on                    |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| [MatchLab matching](#matchlab-matching)     | MatchLab parses titles and maps torrents and their files to IMDb/AniDB, instead of the built-in parser and matchers | `STREMTHRU_INTEGRATION_MATCHLAB_URL` |
-| [Performance mode](#performance-mode)       | Torz answers from stored matches and refreshes sources in the background                                            | `STREMTHRU_FEATURE=+performance`     |
-| [Feed scraping](#feed-scraping)             | Reads the latest releases of an indexer every 10 minutes and searches for each title found                          | Dashboard checkbox per indexer       |
-| [Read-only mode](#read-only-mode)           | Stremio requests only read; only workers fetch new torrents                                                         | `STREMTHRU_TORZ_READ_ONLY=true`      |
-| [Store addon matching](#store-addon)        | The Store addon finds the right file in your debrid library through MatchLab                                        | Automatic with MatchLab              |
-| [Reset and reprocess](#reset-and-reprocess) | Remap all torrents, or selected ones, from the dashboard                                                            | Dashboard                            |
-| [Smaller changes](#smaller-changes)         | Whole-series searches, automatic cleanup, faster debrid checks                                                      | Automatic                            |
+| Feature                                       | What it does                                                                                                        | How to turn it on                    |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| [MatchLab matching](#matchlab-matching)       | MatchLab parses titles and maps torrents and their files to IMDb/AniDB, instead of the built-in parser and matchers | `STREMTHRU_INTEGRATION_MATCHLAB_URL` |
+| [Performance mode](#performance-mode)         | Torz answers from stored matches and refreshes sources in the background                                            | `STREMTHRU_FEATURE=+performance`     |
+| [Feed scraping](#feed-scraping)               | Reads the latest releases of an indexer every 10 minutes and searches for each title found                          | Dashboard checkbox per indexer       |
+| [Indexer power states](#indexer-power-states) | Per indexer: on, feed only (searches feed titles, ignores requests) or off                                          | Dashboard power button               |
+| [Store addon matching](#store-addon)          | The Store addon finds the right file in your debrid library through MatchLab                                        | Automatic with MatchLab              |
+| [Reset and reprocess](#reset-and-reprocess)   | Remap all torrents, or selected ones, from the dashboard                                                            | Dashboard                            |
+| [Smaller changes](#smaller-changes)           | Whole-series searches, automatic cleanup, faster debrid checks                                                      | Automatic                            |
 
 ## Docker image
 
@@ -31,7 +31,6 @@ The image is built for `linux/amd64` and `linux/arm64`. It is a drop-in replacem
 | `STREMTHRU_INTEGRATION_MATCHLAB_URL`         | _(empty)_ | Base URL of your MatchLab server, e.g. `http://matchlab:8765`. Empty means MatchLab is off. `MATCHLAB_URL` also works. |
 | `STREMTHRU_INTEGRATION_MATCHLAB_TIMEOUT`     | `10s`     | Timeout for each MatchLab request.                                                                                     |
 | `STREMTHRU_INTEGRATION_MATCHLAB_CONCURRENCY` | `8`       | Maximum simultaneous requests to MatchLab (1–64).                                                                      |
-| `STREMTHRU_TORZ_READ_ONLY`                   | `false`   | Turns on [read-only mode](#read-only-mode).                                                                            |
 
 There is also one new value for the existing `STREMTHRU_FEATURE` variable:
 
@@ -101,15 +100,15 @@ Every 10 minutes StremThru then:
 
 The setting is off by default, works per indexer and respects the indexer's rate limits. Each cycle is logged with a short summary.
 
-## Read-only mode
+## Indexer power states
 
-```env
-STREMTHRU_TORZ_READ_ONLY=true
-```
+The power button of a Torznab indexer in the dashboard cycles through three states:
 
-In read-only mode, Stremio Torz, Wrap and Torznab API requests only read what is already stored. They do not pull torrents from peers and do not queue indexer searches. Workers keep filling the database, for example the [feed scraper](#feed-scraping).
-
-Use it to keep request handling light and let background jobs do all fetching. Debrid cache checks still run as normal.
+| State              | Scrapes its own feed      | Searches titles found in feeds | Searches titles from Stremio requests |
+| ------------------ | ------------------------- | ------------------------------ | ------------------------------------- |
+| On (green)         | If Scrape Feed is checked | Yes                            | Yes                                   |
+| Feed only (yellow) | If Scrape Feed is checked | Yes, from every indexer's feed | No                                    |
+| Off (red)          | No                        | No                             | No                                    |
 
 ## Store addon
 

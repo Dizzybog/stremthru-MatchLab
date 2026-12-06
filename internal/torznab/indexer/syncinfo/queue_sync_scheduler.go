@@ -84,7 +84,7 @@ var _ = job.NewScheduler(&job.SchedulerConfig[JobData]{
 				if indexer.OnlyAnime && !isAnime {
 					continue
 				}
-				// Feed-only indexers take no request work, like read-only mode.
+				// Feed-only indexers take no request work.
 				if indexer.IsFeedOnly() && !fromFeed {
 					continue
 				}
