@@ -366,7 +366,7 @@ func queueFeedTitles(ctx context.Context, titles []string, log *logger.Logger) i
 			seen[sid] = struct{}{}
 			mu.Unlock()
 			if !queued {
-				QueueJob(sid)
+				QueueFeedJob(sid)
 			}
 		})
 	}

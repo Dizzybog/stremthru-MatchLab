@@ -24,7 +24,7 @@ var _ = job.NewScheduler(&job.SchedulerConfig[JobData]{
 	Executor: func(j *job.Scheduler[JobData]) error {
 		log := j.Logger()
 
-		indexers, err := torznab_indexer.GetAllEnabled()
+		indexers, err := torznab_indexer.GetAllSearching()
 		if err != nil {
 			log.Error("failed to get indexers", "error", err)
 			return err
@@ -48,6 +48,7 @@ var _ = job.NewScheduler(&job.SchedulerConfig[JobData]{
 		}
 
 		j.JobQueue().Process(func(item JobData) error {
+			_, fromFeed := feedSIds.LoadAndDelete(item.SId)
 			meta, nsid, err := znabsearch.GetQueryMeta(log, item.SId)
 			if err != nil {
 				log.Error("failed to get query metadata", "error", err, "sid", item.SId)
@@ -81,6 +82,10 @@ var _ = job.NewScheduler(&job.SchedulerConfig[JobData]{
 				indexer := &indexers[i]
 
 				if indexer.OnlyAnime && !isAnime {
+					continue
+				}
+				// Feed-only indexers take no request work, like read-only mode.
+				if indexer.IsFeedOnly() && !fromFeed {
 					continue
 				}
 
