@@ -108,7 +108,7 @@ The power button of a Torznab indexer in the dashboard cycles through three stat
 | ------------------ | ------------------------- | ------------------------------ | ------------------------------------- |
 | On (green)         | If Scrape Feed is checked | Yes                            | Yes                                   |
 | Feed only (yellow) | If Scrape Feed is checked | Yes, from every indexer's feed | No                                    |
-| Off (red)          | No                        | No                             | No                                    |
+| Off (red)          | If Scrape Feed is checked | No                             | No                                    |
 
 ## Store addon
 
