@@ -551,17 +551,23 @@ func saveMatchLabMapping(t torrent_info.TorrentInfo, m matchLabMapping, fileRevi
 	episodes := intsCSV(m.Episodes)
 	mappedAt := db.CurrentTimestamp
 	var retryAt any
+	retryCount := 0
 	if matchlabMappingNeedsRetry(m) {
 		// A successful no-match is not final: let improved MatchLab rules
 		// discover this title on a later pass without hot-looping the queue.
+		// Repeated no-matches back off, so they cannot crowd out new work.
+		if err := tx.QueryRow("SELECT matchlab_retry_count FROM torrent_info WHERE hash = ?", t.Hash).Scan(&retryCount); err != nil {
+			return err
+		}
 		mappedAt = "NULL"
-		retryAt = db.Timestamp{Time: time.Now().Add(7 * 24 * time.Hour)}
+		retryAt = db.Timestamp{Time: time.Now().Add(matchLabNoMatchDelay(retryCount))}
+		retryCount++
 	}
 	res, err := tx.Exec(
-		"UPDATE torrent_info SET seasons = ?, episodes = ?, category = ?, matchlab_mapped_at = "+mappedAt+", matchlab_retry_at = ?"+
+		"UPDATE torrent_info SET seasons = ?, episodes = ?, category = ?, matchlab_mapped_at = "+mappedAt+", matchlab_retry_at = ?, matchlab_retry_count = ?"+
 			" WHERE hash = ? AND t_title = ? AND parser_input = ? AND matchlab_mapped_at IS NULL"+
 			" AND parser_version = ? AND matchlab_file_revision = ?",
-		seasons, episodes, m.Category, retryAt, t.Hash, t.TorrentTitle, t.TorrentTitle, matchlab.ParserVersion, fileRevision,
+		seasons, episodes, m.Category, retryAt, retryCount, t.Hash, t.TorrentTitle, t.TorrentTitle, matchlab.ParserVersion, fileRevision,
 	)
 	if err != nil {
 		return err
@@ -697,6 +703,19 @@ func doMatchLabTorrent(ctx context.Context, t torrent_info.TorrentInfo, files to
 func matchLabTorrentTimeout(fileCount int) time.Duration {
 	extra := time.Duration(max(0, fileCount-100)) * 250 * time.Millisecond
 	return min(20*time.Minute, 2*time.Minute+extra)
+}
+
+// matchLabNoMatchDelay is the wait before retrying a torrent that MatchLab
+// found no match for, after the given number of earlier no-matches in a row.
+func matchLabNoMatchDelay(previousNoMatches int) time.Duration {
+	switch {
+	case previousNoMatches <= 0:
+		return 7 * 24 * time.Hour
+	case previousNoMatches == 1:
+		return 30 * 24 * time.Hour
+	default:
+		return 90 * 24 * time.Hour
+	}
 }
 
 // matchLabRetryDelay spaces out retries of a failed torrent. A failure that

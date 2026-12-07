@@ -824,7 +824,7 @@ func recordChunk(query string, args []any) (map[string]struct{}, error) {
 			hashes = append(hashes, hash)
 		}
 		cond, condArgs := db.InStringValues(hashes)
-		if _, err := tx.Exec("UPDATE torrent_info SET matchlab_mapped_at = NULL, matchlab_retry_at = NULL, "+
+		if _, err := tx.Exec("UPDATE torrent_info SET matchlab_mapped_at = NULL, matchlab_retry_at = NULL, matchlab_retry_count = 0, "+
 			"matchlab_file_revision = matchlab_file_revision + 1 WHERE hash "+cond, condArgs...); err != nil {
 			return nil, err
 		}

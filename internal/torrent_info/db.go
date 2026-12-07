@@ -1125,7 +1125,7 @@ var query_upsert_parsed_before_values = fmt.Sprintf(
 )
 var query_upsert_parsed_values_placeholder = fmt.Sprintf("(%s)", util.RepeatJoin("?", len(Columns), ","))
 var query_upsert_parsed_on_confict = fmt.Sprintf(
-	` ON CONFLICT (%s) DO UPDATE SET (%s) = (%s), %s = %s, matchlab_mapped_at = NULL, matchlab_retry_at = NULL, matchlab_parse_retry_at = NULL`,
+	` ON CONFLICT (%s) DO UPDATE SET (%s) = (%s), %s = %s, matchlab_mapped_at = NULL, matchlab_retry_at = NULL, matchlab_retry_count = 0, matchlab_parse_retry_at = NULL`,
 	Column.Hash,
 	db.JoinColumnNames(upsert_parsed_on_conflict_columns...),
 	strings.Join(
@@ -1871,7 +1871,7 @@ func ResetAllMatchLabMappingsInBatches(
 	if err := db.QueryRow("SELECT " + db.CurrentTimestamp).Scan(&started); err != nil {
 		return stats, err
 	}
-	set := "matchlab_mapped_at = NULL, matchlab_retry_at = NULL, " +
+	set := "matchlab_mapped_at = NULL, matchlab_retry_at = NULL, matchlab_retry_count = 0, " +
 		"matchlab_parse_retry_at = NULL, matchlab_file_revision = matchlab_file_revision + 1"
 	holds := "(matchlab_mapped_at <= ? OR (matchlab_mapped_at IS NULL AND " +
 		"(matchlab_retry_at IS NOT NULL OR matchlab_parse_retry_at IS NOT NULL))"
@@ -1951,7 +1951,7 @@ func ResetMatchLabMappingsByHashes(hashes []string, includeParsing bool) error {
 
 	for chunk := range slices.Chunk(hashes, 200) {
 		cond, args := db.InStringValues(chunk)
-		query := "UPDATE torrent_info SET matchlab_mapped_at = NULL, matchlab_retry_at = NULL, " +
+		query := "UPDATE torrent_info SET matchlab_mapped_at = NULL, matchlab_retry_at = NULL, matchlab_retry_count = 0, " +
 			"matchlab_parse_retry_at = NULL, matchlab_file_revision = matchlab_file_revision + 1"
 		if includeParsing {
 			query += ", parser_version = 0, parser_input = '', parsed_at = NULL"
@@ -2031,11 +2031,14 @@ type MatchLabPendingHash struct {
 	Retry bool
 }
 
-// GetMatchLabPendingHashes returns up to limit hashes to map: retries that
-// are due first, then never-tried rows after the cursor in hash order. It
+// GetMatchLabPendingHashes returns up to limit hashes to map: never-tried
+// rows after the cursor in hash order first, then retries that are due. It
 // also returns the cursor for the next call. Restarting from the first hash
 // for every batch would walk again past every pending row that sorts before
 // the eligible ones.
+//
+// New torrents go first: with a large backlog of no-match retries, retries
+// first would fill every batch and new torrents would never be mapped.
 //
 // Each half has its own partial index (pending_unmapped, pending_retry), so
 // rows waiting for a future retry and rows already mapped are never scanned.
@@ -2045,29 +2048,32 @@ func GetMatchLabPendingHashes(after string, limit int) ([]MatchLabPendingHash, s
 	limit = max(1, min(limit, 500))
 	hashes, err := queryMatchLabPending(
 		"SELECT hash, matchlab_file_revision FROM torrent_info "+
-			"WHERE matchlab_mapped_at IS NULL AND matchlab_retry_at IS NOT NULL AND matchlab_retry_at <= "+db.CurrentTimestamp+
-			" AND t_title = parser_input AND parser_version = ? ORDER BY matchlab_retry_at LIMIT ?",
-		matchlab.ParserVersion, limit,
-	)
-	for i := range hashes {
-		hashes[i].Retry = true
-	}
-	if err != nil || len(hashes) >= limit {
-		return hashes, after, err
-	}
-	fresh, err := queryMatchLabPending(
-		"SELECT hash, matchlab_file_revision FROM torrent_info "+
 			"WHERE matchlab_mapped_at IS NULL AND matchlab_retry_at IS NULL AND t_title = parser_input "+
 			"AND parser_version = ? AND hash > ? ORDER BY hash LIMIT ?",
-		matchlab.ParserVersion, after, limit-len(hashes),
+		matchlab.ParserVersion, after, limit,
 	)
 	if err != nil {
 		return nil, after, err
 	}
-	if len(fresh) > 0 {
-		after = fresh[len(fresh)-1].Hash
+	if len(hashes) > 0 {
+		after = hashes[len(hashes)-1].Hash
 	}
-	return append(hashes, fresh...), after, nil
+	if len(hashes) >= limit {
+		return hashes, after, nil
+	}
+	retries, err := queryMatchLabPending(
+		"SELECT hash, matchlab_file_revision FROM torrent_info "+
+			"WHERE matchlab_mapped_at IS NULL AND matchlab_retry_at IS NOT NULL AND matchlab_retry_at <= "+db.CurrentTimestamp+
+			" AND t_title = parser_input AND parser_version = ? ORDER BY matchlab_retry_at LIMIT ?",
+		matchlab.ParserVersion, limit-len(hashes),
+	)
+	if err != nil {
+		return nil, after, err
+	}
+	for i := range retries {
+		retries[i].Retry = true
+	}
+	return append(hashes, retries...), after, nil
 }
 
 func queryMatchLabPending(query string, args ...any) ([]MatchLabPendingHash, error) {
