@@ -29,18 +29,22 @@ func TestGetMatchLabPendingHashesUsesCursorAndRetries(t *testing.T) {
 	d := insert("d", nil)
 	e := insert("e", nil)
 
-	// The due retry comes first, then never-tried rows from the cursor.
+	// Never-tried rows from the cursor come first; a full page of them
+	// leaves the due retry for later, so retries cannot starve new rows.
 	page, next, err := GetMatchLabPendingHashes("", 2)
 	require.NoError(t, err)
-	require.Equal(t, []string{c, a}, pendingHashes(page))
-	require.Equal(t, a, next)
+	require.Equal(t, []string{a, d}, pendingHashes(page))
+	require.Equal(t, d, next)
 
-	_, err = db.Exec("UPDATE torrent_info SET matchlab_mapped_at = "+db.CurrentTimestamp+" WHERE hash IN (?, ?)", a, c)
+	_, err = db.Exec("UPDATE torrent_info SET matchlab_mapped_at = "+db.CurrentTimestamp+" WHERE hash IN (?, ?)", a, d)
 	require.NoError(t, err)
 	page, next, err = GetMatchLabPendingHashes(next, 2)
 	require.NoError(t, err)
-	require.Equal(t, []string{d, e}, pendingHashes(page))
+	require.Equal(t, []string{e, c}, pendingHashes(page))
 	require.Equal(t, e, next)
+
+	_, err = db.Exec("UPDATE torrent_info SET matchlab_mapped_at = "+db.CurrentTimestamp+" WHERE hash IN (?, ?)", c, e)
+	require.NoError(t, err)
 
 	page, next, err = GetMatchLabPendingHashes(next, 2)
 	require.NoError(t, err)
