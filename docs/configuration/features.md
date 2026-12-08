@@ -71,7 +71,7 @@ When both `newz` and `vault` are enabled, additional Usenet capabilities become 
 
 ### `mlpremap` (opt-in)
 
-Set `STREMTHRU_FEATURE=+mlpremap` (formerly `+performance`, which no longer works) to opt into the faster search path introduced in PR #6. Without this flag, StremThru uses the original synchronous Torz request path, the original DB queries and file-matching fallbacks, and the original peer-pull / debrid checks. The new bounded background refresh workers are not started when `mlpremap` is off.
+Set `STREMTHRU_FEATURE=+mlpremap` (formerly `+performance`; StremThru now refuses to start with that name) to opt into the faster search path introduced in PR #6. Without this flag, StremThru uses the original synchronous Torz request path, the original DB queries and file-matching fallbacks, and the original peer-pull / debrid checks. The new bounded background refresh workers are not started when `mlpremap` is off.
 
 With `mlpremap` on, Stremio Torz and the Torznab feed return currently indexed torrents and refresh peer/indexer data in the background. **Stremio Torz stream requests wait for the configured debrid services to finish checking the cache status of the visible, unique torrent hashes** before sending the response. A provider error is not treated as an uncached result. This preserves fast matching while ensuring that cached-only requests show confirmed debrid availability on the first response. File-list episodes need a precomputed file mapping rather than inline filename matching. MatchLab is independent of debrid checking.
 

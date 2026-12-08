@@ -86,7 +86,7 @@ With MatchLab premap on, the Torz addon:
 - refreshes peers and indexers in the background, so new results show up on the next request;
 - waits for your debrid services to confirm what is cached before it answers, so cached results are correct on the first response.
 
-MatchLab premap needs MatchLab, because it relies on files being matched in advance. Without a MatchLab URL, StremThru uses the original Torz behaviour even with `+mlpremap` set. The flag was called `performance` before; that name no longer works.
+MatchLab premap needs MatchLab, because it relies on files being matched in advance. Without a MatchLab URL, StremThru uses the original Torz behaviour even with `+mlpremap` set. The flag was called `performance` before; StremThru now refuses to start with `+performance`, so update the setting.
 
 ## Feed scraping
 
