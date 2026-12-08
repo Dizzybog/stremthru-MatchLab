@@ -70,7 +70,7 @@ Notes:
 - The `anime` feature flag is not needed: MatchLab also maps anime with it off. `+anime` only turns on StremThru's own anime data sync.
 - To go back to the built-in matchers, remove the URL and restart. Torrents are then parsed and matched again by the built-in workers.
 
-More detail on how mappings are stored is in [docs/matchlab.md](./docs/matchlab.md).
+More detail on the mapping queue, retries and the dashboard is in [docs/integrations/matchlab.md](./docs/integrations/matchlab.md).
 
 ## MatchLab premap
 
@@ -94,7 +94,7 @@ In **Dashboard → Torrent → Indexers**, edit a Torznab or Jackett indexer and
 
 Every 10 minutes StremThru then:
 
-1. reads the indexer's latest 100 releases and stores them;
+1. reads the indexer's newest releases and stores them: one page (more with **Pagination**), at most 100 per page unless **Limit** is set. See [Indexer Settings](./docs/stremio-addons/torz.md#indexer-settings);
 2. identifies the title of each release (with MatchLab, or the built-in matcher without it);
 3. queues an indexer search for that title, the same search a Stremio request would start. Series are searched without season or episode, which finds the most results.
 
