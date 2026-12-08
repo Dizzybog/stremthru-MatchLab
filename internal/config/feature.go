@@ -13,7 +13,7 @@ const (
 	FeatureSync string = "sync"
 
 	FeatureAnime           string = "anime"
-	FeaturePerformance     string = "performance"
+	FeatureMLPremap        string = "mlpremap"
 	FeatureDMMHashlist     string = "dmm_hashlist"
 	FeatureIMDBTitle       string = "imdb_title"
 	FeatureStremioList     string = "stremio_list"
@@ -35,7 +35,7 @@ var features = []string{
 	FeatureVault,
 
 	FeatureAnime,
-	FeaturePerformance,
+	FeatureMLPremap,
 	FeatureDMMHashlist,
 	FeatureIMDBTitle,
 
@@ -83,14 +83,14 @@ func (f FeatureConfig) HasTorz() bool {
 	return f.IsEnabled(FeatureTorz)
 }
 
-// Performance requires MatchLab's precomputed file identities. Falling back to
+// mlpremap requires MatchLab's precomputed file identities. Falling back to
 // the original path without MatchLab also preserves original result semantics.
-func (f FeatureConfig) CanUsePerformance(hasMatchLab bool) bool {
-	return hasMatchLab && f.HasTorz() && f.IsEnabled(FeaturePerformance)
+func (f FeatureConfig) CanUseMLPremap(hasMatchLab bool) bool {
+	return hasMatchLab && f.HasTorz() && f.IsEnabled(FeatureMLPremap)
 }
 
-func (f FeatureConfig) HasPerformance() bool {
-	return f.CanUsePerformance(Integration.MatchLab.IsEnabled())
+func (f FeatureConfig) HasMLPremap() bool {
+	return f.CanUseMLPremap(Integration.MatchLab.IsEnabled())
 }
 
 func (f FeatureConfig) HasSync() bool {
@@ -135,7 +135,7 @@ func (f FeatureConfig) HasProbeMediaInfo() bool {
 
 func parseFeatureConfig(value string) FeatureConfig {
 	feature := FeatureConfig{
-		disabled: []string{FeatureAnime, FeaturePerformance, FeatureStremioP2P},
+		disabled: []string{FeatureAnime, FeatureMLPremap, FeatureStremioP2P},
 	}
 
 	for _, name := range strings.FieldsFunc(strings.TrimSpace(value), func(c rune) bool {

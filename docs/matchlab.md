@@ -4,7 +4,7 @@ This fork can use [MatchLab](https://github.com/Dizzybog/MatchLab) as the author
 
 ## Enable
 
-MatchLab works with StremThru's default disabled `anime` feature. It supplies its own verified IMDb/AniDB identities. Enabling `+anime` activates local anime dataset sync and related workers, **not** MatchLab itself. The optional `+performance` flag controls the asynchronous Torz request path independently.
+MatchLab works with StremThru's default disabled `anime` feature. It supplies its own verified IMDb/AniDB identities. Enabling `+anime` activates local anime dataset sync and related workers, **not** MatchLab itself. The optional `+mlpremap` flag controls the asynchronous Torz request path independently.
 
 Set the following in the StremThru container environment:
 
@@ -47,7 +47,7 @@ WHERE matchlab_mapped_at IS NULL
   AND t_title = parser_input;
 ```
 
-- **Custom PostgreSQL triggers:** some installations have custom IMDb/anime triggers created outside StremThru's migrations. Audit and disable those separately *before* turning on the external mapper to avoid a second identity engine modifying the same records. This fork does not automatically drop user-defined triggers.
+- **Custom PostgreSQL triggers:** some installations have custom IMDb/anime triggers created outside StremThru's migrations. Audit and disable those separately _before_ turning on the external mapper to avoid a second identity engine modifying the same records. This fork does not automatically drop user-defined triggers.
 - **Existing metadata sync:** the IMDb/AniDB source-data sync jobs are unchanged. MatchLab can map without waiting for their daily synchronization. AniDB title metadata is used only to obtain AniDB season labels when available.
 - **Anime flag off:** this is StremThru's default. MatchLab still writes verified AniDB mappings and ASID file identities. If AniDB title/season datasets are unavailable, the mapper stores an unknown season (`-1`), and AniDB lookups accept unknown-season mappings. IMDb anime-only Torznab indexers first use existing `anime_id_map` or verified per-file SID/ASID identities, then ask MatchLab to classify the requested IMDb title if needed. A MatchLab classification failure does not block regular indexers.
 - **Anime flag on:** local AnimeAPI, AniDB titles and crosswalk synchronization remain active as before. MatchLab owns external identity matching in either mode; native anime matching is not started when MatchLab is enabled.
