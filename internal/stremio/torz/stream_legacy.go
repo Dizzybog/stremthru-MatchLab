@@ -26,8 +26,8 @@ import (
 	"github.com/MunifTanjim/stremthru/stremio"
 )
 
-// The complete pre-performance request path. This stays available when the
-// opt-in performance feature is disabled: synchronous indexer/debrid checks,
+// The complete pre-mlpremap request path. This stays available when the
+// opt-in mlpremap feature is disabled: synchronous indexer/debrid checks,
 // peer pull semantics, and per-file episode fallback are preserved.
 var torzLazyPull = config.Stremio.Torz.LazyPull
 

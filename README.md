@@ -9,7 +9,7 @@ Everything StremThru already does works the same here: stores, proxy, Stremio ad
 | Feature                                       | What it does                                                                                                        | How to turn it on                    |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
 | [MatchLab matching](#matchlab-matching)       | MatchLab parses titles and maps torrents and their files to IMDb/AniDB, instead of the built-in parser and matchers | `STREMTHRU_INTEGRATION_MATCHLAB_URL` |
-| [Performance mode](#performance-mode)         | Torz answers from stored matches and refreshes sources in the background                                            | `STREMTHRU_FEATURE=+performance`     |
+| [MatchLab premap](#matchlab-premap)           | Torz answers from stored MatchLab matches and refreshes sources in the background                                   | `STREMTHRU_FEATURE=+mlpremap`        |
 | [Feed scraping](#feed-scraping)               | Reads the latest releases of an indexer every 10 minutes and searches for each title found                          | Dashboard checkbox per indexer       |
 | [Indexer power states](#indexer-power-states) | Per indexer: on, feed only (searches feed titles, ignores requests) or off                                          | Dashboard power button               |
 | [Store addon matching](#store-addon)          | The Store addon finds the right file in your debrid library through MatchLab                                        | Automatic with MatchLab              |
@@ -34,9 +34,9 @@ The image is built for `linux/amd64` and `linux/arm64`. It is a drop-in replacem
 
 There is also one new value for the existing `STREMTHRU_FEATURE` variable:
 
-| Feature flag  | Default | Description                                                                    |
-| ------------- | ------- | ------------------------------------------------------------------------------ |
-| `performance` | off     | Turns on [performance mode](#performance-mode). Enable it with `+performance`. |
+| Feature flag | Default | Description                                                               |
+| ------------ | ------- | ------------------------------------------------------------------------- |
+| `mlpremap`   | off     | Turns on [MatchLab premap](#matchlab-premap). Enable it with `+mlpremap`. |
 
 ## MatchLab matching
 
@@ -72,21 +72,21 @@ Notes:
 
 More detail on how mappings are stored is in [docs/matchlab.md](./docs/matchlab.md).
 
-## Performance mode
+## MatchLab premap
 
 ```env
-STREMTHRU_FEATURE=+performance
+STREMTHRU_FEATURE=+mlpremap
 ```
 
-Combine it with other flags as usual, for example `+performance,+anime`.
+Combine it with other flags as usual, for example `+mlpremap,+anime`.
 
-With performance mode on, the Torz addon:
+With MatchLab premap on, the Torz addon:
 
 - answers from the torrents and file matches already stored, instead of searching and matching while you wait;
 - refreshes peers and indexers in the background, so new results show up on the next request;
 - waits for your debrid services to confirm what is cached before it answers, so cached results are correct on the first response.
 
-Performance mode needs MatchLab, because it relies on files being matched in advance. Without a MatchLab URL, StremThru uses the original Torz behaviour even with `+performance` set.
+MatchLab premap needs MatchLab, because it relies on files being matched in advance. Without a MatchLab URL, StremThru uses the original Torz behaviour even with `+mlpremap` set. The flag was called `performance` before; StremThru now refuses to start with `+performance`, so update the setting.
 
 ## Feed scraping
 
