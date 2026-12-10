@@ -766,11 +766,20 @@ func handleStream(w http.ResponseWriter, r *http.Request) {
 	var hasErrByStoreCode map[string]struct{}
 	if !isP2P {
 		visibleHashes := debridCandidateHashes(wrappedStreams)
-		if len(visibleHashes) > 0 {
+		// Packs without a file list are checked but not shown: the check
+		// stores their files, MatchLab maps them, and the next request shows
+		// them if they hold the episode.
+		checkHashes := visibleHashes
+		if packHashes, err := torrent_info.ListUnlistedPackHashesByStremId(id); err != nil {
+			ctx.Log.Warn("failed to list unlisted pack hashes", "error", err, "id", id)
+		} else {
+			checkHashes = appendMissingHashes(visibleHashes, packHashes)
+		}
+		if len(checkHashes) > 0 {
 			availability, err := awaitDebridAvailability(func() debridAvailability {
 				// Only the cached status is rendered: skip loading file lists.
 				result := ud.CheckMagnet(&store.CheckMagnetParams{
-					Magnets:    visibleHashes,
+					Magnets:    checkHashes,
 					ClientIP:   ctx.ClientIP,
 					SId:        id,
 					StatusOnly: true,
@@ -789,7 +798,6 @@ func handleStream(w http.ResponseWriter, r *http.Request) {
 			isCachedByHash = availability.ByHash
 			hasErrByStoreCode = availability.FailedStores
 		}
-		queueSeriesCacheWarmup(ctx, ud, nsid, eud, visibleHashes)
 	}
 
 	stremio_transformer.SortStreams(wrappedStreams, ud.Sort)

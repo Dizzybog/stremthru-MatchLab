@@ -1378,6 +1378,47 @@ func ListHashesByStremIdFast(stremId string) ([]string, error) {
 	return hashes, rows.Err()
 }
 
+// UnlistedPackHashesLimit bounds how many packs one stream request adds to
+// its debrid cache check.
+const UnlistedPackHashesLimit = 100
+
+// ListUnlistedPackHashesByStremId returns torrents of an IMDb series that may
+// hold the requested episode but have no file list yet: the season is unknown,
+// or the season matches and the episode is unknown (season packs). The fast
+// lookup cannot find them, because their files are not mapped to episodes.
+// Checking them against the debrid cache stores their file list once, after
+// which MatchLab maps the files and the fast lookup finds them.
+func ListUnlistedPackHashesByStremId(stremId string) ([]string, error) {
+	nsid, err := ts.NormalizeStreamId(stremId)
+	if err != nil {
+		return nil, err
+	}
+	if nsid.IsAnime || nsid.Season == "" || nsid.Episode == "" {
+		// Anime lookups already include packs with an unknown season or episode.
+		return []string{}, nil
+	}
+	query := "SELECT ito." + imdb_torrent.Column.Hash +
+		" FROM " + imdb_torrent.TableName + " ito JOIN " + TableName + " ti ON ito." + imdb_torrent.Column.Hash + " = ti." + Column.Hash +
+		" WHERE ito." + imdb_torrent.Column.TId + " = ?" +
+		" AND (ti." + Column.Seasons + " = '' OR (CONCAT(',', ti." + Column.Seasons + ", ',') LIKE ? AND ti." + Column.Episodes + " = ''))" +
+		" AND NOT EXISTS (SELECT 1 FROM " + ts.TableName + " tss WHERE tss." + ts.Column.Hash + " = ito." + imdb_torrent.Column.Hash + ")" +
+		" LIMIT " + strconv.Itoa(UnlistedPackHashesLimit)
+	rows, err := db.Query(query, nsid.Id, "%,"+nsid.Season+",%")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	hashes := []string{}
+	for rows.Next() {
+		var hash string
+		if err := rows.Scan(&hash); err != nil {
+			return nil, err
+		}
+		hashes = append(hashes, hash)
+	}
+	return hashes, rows.Err()
+}
+
 func ListHashesByStremId(stremId string) ([]string, error) {
 	nsid, err := ts.NormalizeStreamId(stremId)
 	if err != nil {
