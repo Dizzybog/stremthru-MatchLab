@@ -3,6 +3,7 @@ package stremio_torz
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -95,5 +96,16 @@ func TestAwaitDebridAvailabilityDistinguishesProviderErrorFromUncached(t *testin
 	}
 	if _, found := partial.FailedStores["TB"]; !found {
 		t.Fatal("failed provider must remain excluded from uncached streams")
+	}
+}
+
+func TestAppendMissingHashes(t *testing.T) {
+	visible := []string{"AAA", "bbb"}
+	got := appendMissingHashes(visible, []string{"aaa", "ccc", "CCC"})
+	if !slices.Equal(got, []string{"AAA", "bbb", "ccc"}) {
+		t.Fatalf("got %v", got)
+	}
+	if !slices.Equal(visible, []string{"AAA", "bbb"}) {
+		t.Fatalf("visible hashes changed: %v", visible)
 	}
 }
