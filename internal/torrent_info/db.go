@@ -1383,12 +1383,17 @@ func ListHashesByStremIdFast(stremId string) ([]string, error) {
 const UnlistedPackHashesLimit = 100
 
 // ListUnlistedPackHashesByStremId returns torrents of an IMDb series that may
-// hold the requested episode but have no file list yet: the season is unknown,
-// or the season matches and the episode is unknown (season packs). The fast
-// lookup cannot find them, because their files are not mapped to episodes.
-// Checking them against the debrid cache stores their file list once, after
-// which MatchLab maps the files and the fast lookup finds them.
-func ListUnlistedPackHashesByStremId(stremId string) ([]string, error) {
+// hold the requested episode but whose full file list is not known: the
+// season is unknown, or the season matches and the episode is unknown (season
+// packs). The fast lookup cannot find them, because their files are not
+// mapped to the episode.
+//
+// A file list counts as full once one of storeCodes has reported the torrent
+// as cached: the cache check stores the whole file list. Rows in
+// torrent_stream are not enough, since DHT and indexers often store only a
+// few files of a pack. After the check, MatchLab maps the new files and the
+// fast lookup finds the pack if it holds the episode.
+func ListUnlistedPackHashesByStremId(stremId string, storeCodes []string) ([]string, error) {
 	nsid, err := ts.NormalizeStreamId(stremId)
 	if err != nil {
 		return nil, err
@@ -1401,9 +1406,16 @@ func ListUnlistedPackHashesByStremId(stremId string) ([]string, error) {
 		" FROM " + imdb_torrent.TableName + " ito JOIN " + TableName + " ti ON ito." + imdb_torrent.Column.Hash + " = ti." + Column.Hash +
 		" WHERE ito." + imdb_torrent.Column.TId + " = ?" +
 		" AND (ti." + Column.Seasons + " = '' OR (CONCAT(',', ti." + Column.Seasons + ", ',') LIKE ? AND ti." + Column.Episodes + " = ''))" +
-		" AND NOT EXISTS (SELECT 1 FROM " + ts.TableName + " tss WHERE tss." + ts.Column.Hash + " = ito." + imdb_torrent.Column.Hash + ")" +
 		" LIMIT " + strconv.Itoa(UnlistedPackHashesLimit)
-	rows, err := db.Query(query, nsid.Id, "%,"+nsid.Season+",%")
+	args := []any{nsid.Id, "%," + nsid.Season + ",%"}
+	if len(storeCodes) > 0 {
+		// store first: magnet_cache's primary key is (store, hash).
+		in, storeArgs := db.InStringValues(storeCodes)
+		query = strings.Replace(query, " LIMIT ", " AND NOT EXISTS (SELECT 1 FROM magnet_cache mc WHERE mc.store "+in+
+			" AND mc.hash = ito."+imdb_torrent.Column.Hash+" AND mc.is_cached) LIMIT ", 1)
+		args = append(args, storeArgs...)
+	}
+	rows, err := db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -30,19 +30,32 @@ func TestListUnlistedPackHashesByStremId(t *testing.T) {
 		return hash
 	}
 
+	cache := func(store, hash string, isCached bool) {
+		_, err := db.Exec("INSERT INTO magnet_cache (store, hash, is_cached) VALUES (?, ?, ?)", store, hash, isCached)
+		require.NoError(t, err)
+	}
+	dhtFiles := ts.Files{{Idx: 0, Path: "/Example.Show.S02E01.mkv", Size: 512, Source: "dht"}}
+
 	seasonPack := add("a", "2", "", nil)
 	unknownSeason := add("b", "", "", nil)
 	unknownSeasonWithEpisodes := add("c", "", "5", nil)
 	add("d", "1", "", nil)  // other season
 	add("e", "2", "5", nil) // episode known: the fast lookup handles it
-	add("f", "2", "", ts.Files{{Idx: 0, Path: "/Example.Show.S02E01.mkv", Size: 512}})
+	// DHT stores only a few files of a pack: still unlisted.
+	partialDHT := add("f", "2", "", dhtFiles)
+	listed := add("7", "2", "", dhtFiles)
+	cache("tb", listed, true)
+	uncachedAtStore := add("8", "2", "", nil)
+	cache("tb", uncachedAtStore, false)
+	cachedAtOtherStore := add("9", "2", "", nil)
+	cache("rd", cachedAtOtherStore, true)
 
-	hashes, err := ListUnlistedPackHashesByStremId("tt1234567:2:5")
+	hashes, err := ListUnlistedPackHashesByStremId("tt1234567:2:5", []string{"tb"})
 	require.NoError(t, err)
-	require.ElementsMatch(t, []string{seasonPack, unknownSeason, unknownSeasonWithEpisodes}, hashes)
+	require.ElementsMatch(t, []string{seasonPack, unknownSeason, unknownSeasonWithEpisodes, partialDHT, uncachedAtStore, cachedAtOtherStore}, hashes)
 
 	for _, id := range []string{"tt1234567", "tt1234567:2", "kitsu:1:5"} {
-		hashes, err := ListUnlistedPackHashesByStremId(id)
+		hashes, err := ListUnlistedPackHashesByStremId(id, []string{"tb"})
 		if err == nil {
 			require.Empty(t, hashes, id)
 		}

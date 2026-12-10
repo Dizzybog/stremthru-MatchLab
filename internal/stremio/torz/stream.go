@@ -766,11 +766,17 @@ func handleStream(w http.ResponseWriter, r *http.Request) {
 	var hasErrByStoreCode map[string]struct{}
 	if !isP2P {
 		visibleHashes := debridCandidateHashes(wrappedStreams)
-		// Packs without a file list are checked but not shown: the check
-		// stores their files, MatchLab maps them, and the next request shows
-		// them if they hold the episode.
+		// Packs without a full file list are checked but not shown: the
+		// check stores their files, MatchLab maps them, and the next request
+		// shows them if they hold the episode.
 		checkHashes := visibleHashes
-		if packHashes, err := torrent_info.ListUnlistedPackHashesByStremId(id); err != nil {
+		storeCodes := []string{}
+		for _, s := range ud.GetStores() {
+			if s.Store != nil {
+				storeCodes = append(storeCodes, string(s.Store.GetName().Code()))
+			}
+		}
+		if packHashes, err := torrent_info.ListUnlistedPackHashesByStremId(id, storeCodes); err != nil {
 			ctx.Log.Warn("failed to list unlisted pack hashes", "error", err, "id", id)
 		} else {
 			checkHashes = appendMissingHashes(visibleHashes, packHashes)
