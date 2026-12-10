@@ -789,6 +789,7 @@ func handleStream(w http.ResponseWriter, r *http.Request) {
 			isCachedByHash = availability.ByHash
 			hasErrByStoreCode = availability.FailedStores
 		}
+		queueSeriesCacheWarmup(ctx, ud, nsid, eud, visibleHashes)
 	}
 
 	stremio_transformer.SortStreams(wrappedStreams, ud.Sort)
