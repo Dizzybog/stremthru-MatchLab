@@ -2,7 +2,6 @@ package stremio_torz
 
 import (
 	"errors"
-	"slices"
 	"strings"
 )
 
@@ -49,28 +48,6 @@ func debridCandidateHashes(streams []WrappedStream) []string {
 		hashes = append(hashes, result.Hash)
 	}
 	return hashes
-}
-
-// appendMissingHashes returns hashes followed by the extra hashes it does not
-// already hold, compared case-insensitively.
-func appendMissingHashes(hashes, extra []string) []string {
-	if len(extra) == 0 {
-		return hashes
-	}
-	seen := make(map[string]struct{}, len(hashes)+len(extra))
-	for _, hash := range hashes {
-		seen[strings.ToLower(hash)] = struct{}{}
-	}
-	result := slices.Clone(hashes)
-	for _, hash := range extra {
-		key := strings.ToLower(hash)
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		result = append(result, hash)
-	}
-	return result
 }
 
 // uncachedPackHashes returns the pack hashes that are not shown already and

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	stremio_transformer "github.com/MunifTanjim/stremthru/internal/stremio/transformer"
+	"github.com/MunifTanjim/stremthru/stremio"
 )
 
 func TestDebridCandidateHashesUsesVisibleUniqueHashes(t *testing.T) {
@@ -99,14 +100,22 @@ func TestAwaitDebridAvailabilityDistinguishesProviderErrorFromUncached(t *testin
 	}
 }
 
-func TestAppendMissingHashes(t *testing.T) {
-	visible := []string{"AAA", "bbb"}
-	got := appendMissingHashes(visible, []string{"aaa", "ccc", "CCC"})
-	if !slices.Equal(got, []string{"AAA", "bbb", "ccc"}) {
+func TestCopyPackStreamsSkipsShownAndCachedAndCopies(t *testing.T) {
+	stored := []WrappedStream{
+		{Stream: &stremio.Stream{}, R: &stremio_transformer.StreamExtractorResult{Hash: "AAA"}},
+		{Stream: &stremio.Stream{}, R: &stremio_transformer.StreamExtractorResult{Hash: "bbb"}},
+		{Stream: &stremio.Stream{}, R: &stremio_transformer.StreamExtractorResult{Hash: "ccc"}},
+		{Stream: &stremio.Stream{}, R: &stremio_transformer.StreamExtractorResult{Hash: "ccc"}},
+	}
+	got := copyPackStreams(stored, []string{"aaa"}, map[string]string{"bbb": "TB"})
+	if len(got) != 1 || got[0].R.Hash != "ccc" {
 		t.Fatalf("got %v", got)
 	}
-	if !slices.Equal(visible, []string{"AAA", "bbb"}) {
-		t.Fatalf("visible hashes changed: %v", visible)
+	// Rendering sets store fields; the stored stream must stay untouched.
+	got[0].R.Store.Code = "TB"
+	got[0].Stream.Name = "changed"
+	if stored[2].R.Store.Code != "" || stored[2].Stream.Name != "" {
+		t.Fatal("stored stream was changed through the copy")
 	}
 }
 
