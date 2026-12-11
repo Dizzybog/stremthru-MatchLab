@@ -1,10 +1,12 @@
 package stremio_torz
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/MunifTanjim/stremthru/internal/anime"
 	"github.com/MunifTanjim/stremthru/internal/cache"
 	"github.com/MunifTanjim/stremthru/internal/config"
 	"github.com/MunifTanjim/stremthru/internal/torrent_info"
@@ -16,8 +18,11 @@ import (
 // Packs without a full file list (season packs, unknown season) are checked
 // in the background, so a stream request only checks the episode's own
 // torrents. A cached pack gets its files stored and mapped by MatchLab, and a
-// later request shows it with the episode's file. An uncached pack is kept
-// here, and later requests show it as an uncached stream.
+// later request shows it with the episode's file. An uncached season pack is
+// kept here, and later requests show it as an uncached stream. An uncached
+// torrent with an unknown season is checked but not shown, except for anime,
+// whose releases often carry only an absolute episode number. Movies and
+// AniDB ids never reach this refresh.
 const packRefreshInterval = 10 * time.Minute
 
 type packRefreshJob struct {
@@ -106,6 +111,13 @@ func runPackRefresh(job packRefreshJob) {
 				job.ctx.Log.Warn("pack refresh: failed to build streams", "error", err, "sid", job.streamId)
 				return
 			}
+			isAnime, err := anime.IsAnimeIMDBId(job.nsid.Id)
+			if err != nil {
+				job.ctx.Log.Warn("pack refresh: failed to check anime id", "error", err, "sid", job.streamId)
+			}
+			if !isAnime {
+				streams = withKnownSeason(streams)
+			}
 		}
 	}
 	_ = uncachedPackStreams.Add(job.key, streams)
@@ -170,4 +182,12 @@ func copyPackStreams(stored []WrappedStream, shown []string, isCachedByHash map[
 		result = append(result, WrappedStream{Stream: &stream, R: &r})
 	}
 	return result
+}
+
+// withKnownSeason keeps the streams of torrents with a known season: an
+// uncached torrent with an unknown season is too likely to miss the episode.
+func withKnownSeason(streams []WrappedStream) []WrappedStream {
+	return slices.DeleteFunc(streams, func(s WrappedStream) bool {
+		return s.R == nil || s.R.Result == nil || len(s.R.Seasons) == 0
+	})
 }

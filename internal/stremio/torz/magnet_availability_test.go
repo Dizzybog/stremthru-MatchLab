@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MunifTanjim/go-ptt"
 	stremio_transformer "github.com/MunifTanjim/stremthru/internal/stremio/transformer"
 	"github.com/MunifTanjim/stremthru/stremio"
 )
@@ -126,6 +127,18 @@ func TestUncachedPackHashes(t *testing.T) {
 		map[string]string{"bbb": "TB", "ccc": ""}, // bbb cached, ccc not
 	)
 	if !slices.Equal(got, []string{"ccc", "ddd"}) {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestWithKnownSeasonDropsUnknownSeason(t *testing.T) {
+	streams := []WrappedStream{
+		{R: &stremio_transformer.StreamExtractorResult{Hash: "pack", Result: &ptt.Result{Seasons: []int{2}}}},
+		{R: &stremio_transformer.StreamExtractorResult{Hash: "unknown", Result: &ptt.Result{}}},
+		{R: &stremio_transformer.StreamExtractorResult{Hash: "noresult"}},
+	}
+	got := withKnownSeason(streams)
+	if len(got) != 1 || got[0].R.Hash != "pack" {
 		t.Fatalf("got %v", got)
 	}
 }
