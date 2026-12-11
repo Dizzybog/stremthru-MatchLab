@@ -1,6 +1,7 @@
 package stremio_torz
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -16,8 +17,9 @@ import (
 // Packs without a full file list (season packs, unknown season) are checked
 // in the background, so a stream request only checks the episode's own
 // torrents. A cached pack gets its files stored and mapped by MatchLab, and a
-// later request shows it with the episode's file. An uncached pack is kept
-// here, and later requests show it as an uncached stream.
+// later request shows it with the episode's file. An uncached season pack is
+// kept here, and later requests show it as an uncached stream. An uncached
+// torrent with an unknown season is checked but never shown.
 const packRefreshInterval = 10 * time.Minute
 
 type packRefreshJob struct {
@@ -106,6 +108,7 @@ func runPackRefresh(job packRefreshJob) {
 				job.ctx.Log.Warn("pack refresh: failed to build streams", "error", err, "sid", job.streamId)
 				return
 			}
+			streams = withKnownSeason(streams)
 		}
 	}
 	_ = uncachedPackStreams.Add(job.key, streams)
@@ -170,4 +173,12 @@ func copyPackStreams(stored []WrappedStream, shown []string, isCachedByHash map[
 		result = append(result, WrappedStream{Stream: &stream, R: &r})
 	}
 	return result
+}
+
+// withKnownSeason keeps the streams of torrents with a known season: an
+// uncached torrent with an unknown season is too likely to miss the episode.
+func withKnownSeason(streams []WrappedStream) []WrappedStream {
+	return slices.DeleteFunc(streams, func(s WrappedStream) bool {
+		return s.R == nil || s.R.Result == nil || len(s.R.Seasons) == 0
+	})
 }
