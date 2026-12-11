@@ -775,28 +775,12 @@ func handleStream(w http.ResponseWriter, r *http.Request) {
 	var hasErrByStoreCode map[string]struct{}
 	if !isP2P {
 		visibleHashes := debridCandidateHashes(wrappedStreams)
-		// Packs without a full file list are checked too. A cached pack gets
-		// its files stored, MatchLab maps them, and the next request shows it
-		// with the episode's file. An uncached pack is shown right away.
-		checkHashes := visibleHashes
-		var packHashes []string
-		storeCodes := []string{}
-		for _, s := range ud.GetStores() {
-			if s.Store != nil {
-				storeCodes = append(storeCodes, string(s.Store.GetName().Code()))
-			}
-		}
-		if packs, err := torrent_info.ListUnlistedPackHashesByStremId(id, storeCodes); err != nil {
-			ctx.Log.Warn("failed to list unlisted pack hashes", "error", err, "id", id)
-		} else {
-			packHashes = packs
-			checkHashes = appendMissingHashes(visibleHashes, packHashes)
-		}
-		if len(checkHashes) > 0 {
+		queuePackRefresh(ctx, ud, contentType, id, nsid, eud)
+		if len(visibleHashes) > 0 {
 			availability, err := awaitDebridAvailability(func() debridAvailability {
 				// Only the cached status is rendered: skip loading file lists.
 				result := ud.CheckMagnet(&store.CheckMagnetParams{
-					Magnets:    checkHashes,
+					Magnets:    visibleHashes,
 					ClientIP:   ctx.ClientIP,
 					SId:        id,
 					StatusOnly: true,
@@ -816,20 +800,14 @@ func handleStream(w http.ResponseWriter, r *http.Request) {
 			hasErrByStoreCode = availability.FailedStores
 		}
 		if !ud.CachedOnly {
-			if uncached := uncachedPackHashes(packHashes, visibleHashes, isCachedByHash); len(uncached) > 0 {
-				// No file is mapped yet: playback picks the episode's file.
-				packStreams, err := getStreamsForHashes(contentType, id, uncached, nsid, true)
-				if err != nil {
-					SendError(w, r, err)
-					return
+			// Uncached packs found by the background pack refresh.
+			packStreams := getUncachedPackStreams(eud, nsid, visibleHashes, isCachedByHash)
+			for i := range packStreams {
+				if packStreams[i].R.IsPrivate {
+					packStreams[i].torrentLink = getIndexerSourceLink(eud, packStreams[i].R.Hash)
 				}
-				for i := range packStreams {
-					if packStreams[i].R.IsPrivate {
-						packStreams[i].torrentLink = getIndexerSourceLink(eud, packStreams[i].R.Hash)
-					}
-				}
-				wrappedStreams = append(wrappedStreams, filterStreams(packStreams, filter)...)
 			}
+			wrappedStreams = append(wrappedStreams, filterStreams(packStreams, filter)...)
 		}
 	}
 
