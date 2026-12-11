@@ -440,7 +440,7 @@ var __pg_query_search_year_between = fmt.Sprintf(
 	Column.Year,
 )
 var pg_query_search_ids_select = fmt.Sprintf(
-	"SELECT %s FROM %s WHERE search_vector @@ plainto_tsquery(?) ",
+	"SELECT %s FROM %s WHERE search_vector @@ plainto_tsquery('simple', ?) ",
 	Column.TId,
 	TableName,
 )
@@ -449,7 +449,7 @@ var pg_query_search_type_show = " AND " + __pg_query_search_type_show
 var pg_query_search_year_eq = " AND " + __pg_query_search_year_eq
 var pg_query_search_year_between = " AND " + __pg_query_search_year_between
 var pg_query_search_ids_order_by_limit = fmt.Sprintf(
-	" ORDER BY CASE WHEN lower(%s) = ? OR lower(%s) = ? THEN 0 ELSE 1 END, -ts_rank(search_vector, plainto_tsquery(?)) LIMIT ?",
+	" ORDER BY CASE WHEN lower(%s) = ? OR lower(%s) = ? THEN 0 ELSE 1 END, -ts_rank(search_vector, plainto_tsquery('simple', ?)) LIMIT ?",
 	Column.Title,
 	Column.OrigTitle,
 )
@@ -572,7 +572,7 @@ func sqliteSearchOne(title string, titleType SearchTitleType, year int, extendYe
 }
 
 var pg_query_search_one_select = fmt.Sprintf(
-	`SELECT %s FROM %s WHERE search_vector @@ plainto_tsquery(?)`,
+	`SELECT %s FROM %s WHERE search_vector @@ plainto_tsquery('simple', ?)`,
 	strings.Join([]string{
 		Column.Id,
 		Column.TId,
