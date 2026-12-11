@@ -551,6 +551,13 @@ func GetStreamsFromIndexers(reqCtx context.Context, ctx *Ctx, stremType, stremId
 }
 
 func GetStreamsForHashes(stremType, stremId string, hashes []string, nsid *torrent_stream.NormalizedStremId) ([]WrappedStream, error) {
+	return getStreamsForHashes(stremType, stremId, hashes, nsid, false)
+}
+
+// getStreamsForHashes with showUnmatched also returns torrents whose known
+// files hold no match for the request: packs with a partial file list. Their
+// file is then picked by strem id at playback.
+func getStreamsForHashes(stremType, stremId string, hashes []string, nsid *torrent_stream.NormalizedStremId, showUnmatched bool) ([]WrappedStream, error) {
 	if !config.Feature.HasMLPremap() {
 		return getStreamsForHashesLegacy(stremType, stremId, hashes, nsid)
 	}
@@ -581,7 +588,9 @@ func GetStreamsForHashes(stremType, stremId string, hashes []string, nsid *torre
 			unmatched = append(unmatched, hash)
 		}
 	}
-	if needsFilePresence {
+	if showUnmatched {
+		// Keep every torrent: filePresence stays empty.
+	} else if needsFilePresence {
 		filePresence, err = torrent_stream.GetHashesWithFiles(unmatched)
 	} else {
 		filePresence, err = torrent_info.GetUnplayableHashes(unmatched, nsid.IsAnime && nsid.Episode != "")
@@ -766,19 +775,21 @@ func handleStream(w http.ResponseWriter, r *http.Request) {
 	var hasErrByStoreCode map[string]struct{}
 	if !isP2P {
 		visibleHashes := debridCandidateHashes(wrappedStreams)
-		// Packs without a full file list are checked but not shown: the
-		// check stores their files, MatchLab maps them, and the next request
-		// shows them if they hold the episode.
+		// Packs without a full file list are checked too. A cached pack gets
+		// its files stored, MatchLab maps them, and the next request shows it
+		// with the episode's file. An uncached pack is shown right away.
 		checkHashes := visibleHashes
+		var packHashes []string
 		storeCodes := []string{}
 		for _, s := range ud.GetStores() {
 			if s.Store != nil {
 				storeCodes = append(storeCodes, string(s.Store.GetName().Code()))
 			}
 		}
-		if packHashes, err := torrent_info.ListUnlistedPackHashesByStremId(id, storeCodes); err != nil {
+		if packs, err := torrent_info.ListUnlistedPackHashesByStremId(id, storeCodes); err != nil {
 			ctx.Log.Warn("failed to list unlisted pack hashes", "error", err, "id", id)
 		} else {
+			packHashes = packs
 			checkHashes = appendMissingHashes(visibleHashes, packHashes)
 		}
 		if len(checkHashes) > 0 {
@@ -803,6 +814,22 @@ func handleStream(w http.ResponseWriter, r *http.Request) {
 			}
 			isCachedByHash = availability.ByHash
 			hasErrByStoreCode = availability.FailedStores
+		}
+		if !ud.CachedOnly {
+			if uncached := uncachedPackHashes(packHashes, visibleHashes, isCachedByHash); len(uncached) > 0 {
+				// No file is mapped yet: playback picks the episode's file.
+				packStreams, err := getStreamsForHashes(contentType, id, uncached, nsid, true)
+				if err != nil {
+					SendError(w, r, err)
+					return
+				}
+				for i := range packStreams {
+					if packStreams[i].R.IsPrivate {
+						packStreams[i].torrentLink = getIndexerSourceLink(eud, packStreams[i].R.Hash)
+					}
+				}
+				wrappedStreams = append(wrappedStreams, filterStreams(packStreams, filter)...)
+			}
 		}
 	}
 

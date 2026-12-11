@@ -109,3 +109,14 @@ func TestAppendMissingHashes(t *testing.T) {
 		t.Fatalf("visible hashes changed: %v", visible)
 	}
 }
+
+func TestUncachedPackHashes(t *testing.T) {
+	got := uncachedPackHashes(
+		[]string{"aaa", "BBB", "ccc", "ddd", "ddd"},
+		[]string{"AAA"}, // already shown for the episode
+		map[string]string{"bbb": "TB", "ccc": ""}, // bbb cached, ccc not
+	)
+	if !slices.Equal(got, []string{"ccc", "ddd"}) {
+		t.Fatalf("got %v", got)
+	}
+}
