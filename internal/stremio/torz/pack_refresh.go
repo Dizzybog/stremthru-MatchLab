@@ -33,12 +33,23 @@ var packRefreshJobs = make(chan packRefreshJob, 64)
 var packRefreshLock sync.Mutex
 var pendingPackRefresh = make(map[string]bool)
 
+// recentPackRefresh is set after every run, failed ones included, so a
+// failing debrid service (for example a 429) is not asked again on every
+// request.
+var recentPackRefresh = cache.NewLRUCache[bool](&cache.CacheConfig{
+	Name:     "stremio:torz:pack_refresh",
+	Lifetime: packRefreshInterval,
+	MaxSize:  1024,
+})
+
 // uncachedPackStreams holds, per user configuration and series season, the
-// streams of packs that no debrid service reported as cached.
+// streams of packs that no debrid service reported as cached. It outlives a
+// refresh interval, so a failed refresh keeps showing the previous result.
+// Each entry holds up to 100 streams: keep MaxSize small.
 var uncachedPackStreams = cache.NewLRUCache[[]WrappedStream](&cache.CacheConfig{
 	Name:     "stremio:torz:uncached_pack_streams",
-	Lifetime: packRefreshInterval,
-	MaxSize:  4096,
+	Lifetime: 3 * packRefreshInterval,
+	MaxSize:  256,
 })
 
 func init() {
@@ -60,6 +71,7 @@ func packRefreshKey(userScope string, nsid *torrent_stream.NormalizedStremId) st
 
 func runPackRefresh(job packRefreshJob) {
 	defer func() {
+		_ = recentPackRefresh.Add(job.key, true)
 		packRefreshLock.Lock()
 		delete(pendingPackRefresh, job.key)
 		packRefreshLock.Unlock()
@@ -107,8 +119,8 @@ func queuePackRefresh(ctx *Ctx, ud *UserData, contentType, streamId string, nsid
 		return
 	}
 	key := packRefreshKey(userScope, nsid)
-	var streams []WrappedStream
-	if uncachedPackStreams.Get(key, &streams) {
+	var recent bool
+	if recentPackRefresh.Get(key, &recent) && recent {
 		return
 	}
 	packRefreshLock.Lock()
