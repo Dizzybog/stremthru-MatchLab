@@ -95,7 +95,7 @@ func (f *recordingFile) Stat() (os.FileInfo, error)               { return f.inf
 func (f *recordingFile) Write(p []byte) (int, error)              { return 0, os.ErrPermission }
 
 func TestPropfindListingDoesNotReadFiles(t *testing.T) {
-	fs := newListingFS("Movie.2024.1080p.mkv", "Movie.2024.1080p.nfo", "Movie.2024.1080p.par2")
+	fs := newListingFS("Movie.2024.1080p.mkv", "Movie.2024.1080p.zzunknown", "Movie.2024.1080p.par2")
 	handler := &webdav.Handler{FileSystem: fs, LockSystem: webdav.NewMemLS()}
 
 	r := httptest.NewRequest("PROPFIND", "/", nil)
