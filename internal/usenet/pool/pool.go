@@ -4,12 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand/v2"
 	"slices"
 	"sync"
 	"time"
-
-	"golang.org/x/sync/singleflight"
 
 	"github.com/MunifTanjim/stremthru/internal/config"
 	"github.com/MunifTanjim/stremthru/internal/logger"
@@ -28,6 +27,9 @@ const NZBHashContextKey contextKey = "nzb_hash"
 
 // maxConnectionFailuresPerProvider limits retries per provider before excluding it
 const maxConnectionFailuresPerProvider = 2
+
+// sharedSegmentFetchTimeout bounds a segment fetch, which runs detached from the request that started it
+const sharedSegmentFetchTimeout = 2 * time.Minute
 
 type ProviderConfig struct {
 	nntp.PoolConfig
@@ -61,13 +63,23 @@ type providerPool struct {
 	isBackup bool
 }
 
+// segmentFetch is one in-flight segment fetch shared by all concurrent requesters of that segment
+type segmentFetch struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int // guarded by Pool.fetchesMutex
+	data    *SegmentData
+	err     error
+}
+
 type Pool struct {
 	Log                  *logger.Logger
 	providers            []*providerPool
 	providersMutex       sync.RWMutex
 	requiredCapabilities []string
 	minConnections       int
-	fetchGroup           singleflight.Group
+	fetches              map[string]*segmentFetch
+	fetchesMutex         sync.Mutex
 	segmentCache         SegmentCache
 }
 
@@ -218,7 +230,12 @@ func (p *Pool) GetConnection(ctx context.Context, excluder ProviderExcluder, max
 		}
 	}
 
-	return providers[0].Acquire(ctx)
+	// All are full: take the connection that any of them frees first.
+	pools := make([]*nntp.Pool, len(providers))
+	for i, provider := range providers {
+		pools[i] = provider.Pool
+	}
+	return nntp.AcquireFirst(ctx, pools)
 }
 
 func isArticleNotFoundError(err error) bool {
@@ -252,14 +269,12 @@ func (p *Pool) ensureConnectionGroup(conn *nntp.PooledConnection, groups ...stri
 func (p *Pool) getProviderPriorities(useBackup bool) []int {
 	p.providersMutex.RLock()
 	defer p.providersMutex.RUnlock()
-	seen := map[int]struct{}{}
-	priorities := []int{}
+	priorities := make([]int, 0, len(p.providers))
 	for _, provider := range p.providers {
 		if provider.isBackup != useBackup {
 			continue
 		}
-		if _, ok := seen[provider.priority]; !ok {
-			seen[provider.priority] = struct{}{}
+		if !slices.Contains(priorities, provider.priority) {
 			priorities = append(priorities, provider.priority)
 		}
 	}
@@ -267,7 +282,10 @@ func (p *Pool) getProviderPriorities(useBackup bool) []int {
 	return priorities
 }
 
+// providerExcluder creates its maps on first write, as most fetches succeed
+// on the first provider they try.
 type providerExcluder struct {
+	capacity int
 	excluded map[string]struct{}
 	failed   map[string]int      // track failures per provider to determine when to exclude
 	tried    map[string]struct{} // for round-robin: track providers tried in current cycle
@@ -284,10 +302,16 @@ func (ex *providerExcluder) IsExcluded(providerId string) bool {
 }
 
 func (ex *providerExcluder) markExcluded(providerId string) {
+	if ex.excluded == nil {
+		ex.excluded = make(map[string]struct{}, ex.capacity)
+	}
 	ex.excluded[providerId] = struct{}{}
 }
 
 func (ex *providerExcluder) markFailed(providerId string) {
+	if ex.failed == nil {
+		ex.failed = map[string]int{}
+	}
 	ex.failed[providerId]++
 	if ex.failed[providerId] >= maxConnectionFailuresPerProvider {
 		ex.markExcluded(providerId)
@@ -295,6 +319,9 @@ func (ex *providerExcluder) markFailed(providerId string) {
 }
 
 func (ex *providerExcluder) markTried(providerId string) {
+	if ex.tried == nil {
+		ex.tried = map[string]struct{}{}
+	}
 	ex.tried[providerId] = struct{}{}
 }
 
@@ -319,21 +346,27 @@ func (ex *providerExcluder) clearTried() {
 }
 
 func newProviderExcluder(capacity int) *providerExcluder {
-	return &providerExcluder{
-		excluded: make(map[string]struct{}, capacity),
-		failed:   map[string]int{},
-		tried:    map[string]struct{}{},
-	}
+	return &providerExcluder{capacity: capacity}
+}
+
+// logEnabled reports whether records at level are logged, so that a caller
+// can skip building the arguments of a record that would be dropped. Every
+// logger.Logger writes through the default slog handler.
+func logEnabled(level logger.Level) bool {
+	return slog.Default().Enabled(context.Background(), level)
 }
 
 func (p *Pool) fetchSegment(ctx context.Context, segment *nzb.Segment, groups []string) (*SegmentData, error) {
 	messageId := segment.MessageId
 	if cachedData, ok := p.segmentCache.Get(messageId); ok {
-		p.Log.Trace("fetch segment - cache hit", "segment_num", segment.Number, "message_id", messageId, "size", len(cachedData.Body))
+		if logEnabled(logger.LevelTrace) {
+			p.Log.Trace("fetch segment - cache hit", "segment_num", segment.Number, "message_id", messageId, "size", len(cachedData.Body))
+		}
 		return &cachedData, nil
 	}
 
-	result, err, _ := p.fetchGroup.Do(messageId, func() (any, error) {
+	fetch := func(ctx context.Context) (*SegmentData, error) {
+		trace := logEnabled(logger.LevelTrace)
 		errs := []error{}
 		useBackup := false
 		priorities := p.getProviderPriorities(useBackup)
@@ -352,7 +385,7 @@ func (p *Pool) fetchSegment(ctx context.Context, segment *nzb.Segment, groups []
 				return nil, ctx.Err()
 			}
 
-			if excluder.excludedProviderCount() > 0 || priorityIdx > 0 || useBackup {
+			if trace && (excluder.excludedProviderCount() > 0 || priorityIdx > 0 || useBackup) {
 				p.Log.Trace("fetch segment - retry", "segment_num", segment.Number, "message_id", messageId, "excluded_providers", excluder.excludedProviderCount(), "failed_providers", excluder.failedProviderCount(), "tried_providers", excluder.triedProviderCount(), "curr_priority", currPriority, "use_backup", useBackup)
 			}
 
@@ -395,7 +428,9 @@ func (p *Pool) fetchSegment(ctx context.Context, segment *nzb.Segment, groups []
 				break
 			}
 
-			p.Log.Trace("fetch segment - connection acquired", "segment_num", segment.Number, "message_id", messageId, "provider_id", conn.ProviderId(), "use_backup", useBackup)
+			if trace {
+				p.Log.Trace("fetch segment - connection acquired", "segment_num", segment.Number, "message_id", messageId, "provider_id", conn.ProviderId(), "use_backup", useBackup)
+			}
 
 			fetchStart := time.Now()
 			article, err := conn.Body("<" + messageId + ">")
@@ -424,21 +459,29 @@ func (p *Pool) fetchSegment(ctx context.Context, segment *nzb.Segment, groups []
 				continue
 			}
 
-			p.Log.Trace("fetch segment - got body", "segment_num", segment.Number, "message_id", messageId, "provider_id", conn.ProviderId())
+			if trace {
+				p.Log.Trace("fetch segment - got body", "segment_num", segment.Number, "message_id", messageId, "provider_id", conn.ProviderId())
+			}
 
 			decoder := NewYEncDecoder(article.Body)
-			defer decoder.Close()
-
 			data, err := decoder.ReadAll()
 			fetchDuration := time.Since(fetchStart)
 
-			conn.Release()
+			// End the response before the connection goes back to the pool,
+			// so that its next user does not wait for this segment to be
+			// stored.
+			decoder.Close()
 
 			if err != nil {
+				// The body may be left partly unread, which puts the
+				// connection out of step with the server.
+				conn.Destroy()
 				errs = append(errs, err)
 				p.Log.Warn("fetch segment - failed to decode", "error", err, "segment_num", segment.Number, "message_id", messageId)
 				break
 			}
+
+			conn.Release()
 
 			segmentData := data.ToSegmentData()
 			bodySize := segment.Bytes
@@ -450,7 +493,9 @@ func (p *Pool) fetchSegment(ctx context.Context, segment *nzb.Segment, groups []
 				usenet_stats.Record(usenet_stats.EventNameSegmentFetched, nzbHash, providerId, messageId, fetchDuration, bodySize)
 			}
 
-			p.Log.Debug("fetch segment - decoded body", "segment_num", segment.Number, "message_id", messageId, "decoded_size", len(segmentData.Body))
+			if logEnabled(logger.LevelDebug) {
+				p.Log.Debug("fetch segment - decoded body", "segment_num", segment.Number, "message_id", messageId, "decoded_size", len(segmentData.Body))
+			}
 
 			p.segmentCache.Set(messageId, segmentData)
 
@@ -469,13 +514,55 @@ func (p *Pool) fetchSegment(ctx context.Context, segment *nzb.Segment, groups []
 			return nil, fmt.Errorf("%w: failed to fetch segment %d <%s> after retries: %s", ErrArticleNotFound, segment.Number, messageId, retryErr.Error())
 		}
 		return nil, fmt.Errorf("failed to fetch segment %d <%s> after retries: %w", segment.Number, messageId, retryErr)
-	})
-
-	if err != nil {
-		return nil, err
 	}
 
-	return result.(*SegmentData), nil
+	p.fetchesMutex.Lock()
+	f := p.fetches[messageId]
+	if f == nil {
+		// detached from the first requester's cancellation: other requesters may be waiting on this fetch
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sharedSegmentFetchTimeout)
+		f = &segmentFetch{done: make(chan struct{}), cancel: cancel}
+		if p.fetches == nil {
+			p.fetches = map[string]*segmentFetch{}
+		}
+		p.fetches[messageId] = f
+		go func() {
+			defer func() {
+				// a panic must not take the process down: it no longer runs on a request goroutine
+				if r := recover(); r != nil {
+					p.Log.Error("fetch segment - panic", "error", r, "segment_num", segment.Number, "message_id", messageId)
+					f.err = fmt.Errorf("failed to fetch segment %d <%s>: panic: %v", segment.Number, messageId, r)
+				}
+				p.fetchesMutex.Lock()
+				if p.fetches[messageId] == f {
+					delete(p.fetches, messageId)
+				}
+				p.fetchesMutex.Unlock()
+				cancel()
+				close(f.done)
+			}()
+			f.data, f.err = fetch(fetchCtx)
+		}()
+	}
+	f.waiters++
+	p.fetchesMutex.Unlock()
+
+	select {
+	case <-f.done:
+		return f.data, f.err
+	case <-ctx.Done():
+		p.fetchesMutex.Lock()
+		f.waiters--
+		if f.waiters == 0 {
+			// last requester left: stop the fetch, and let a later requester start a fresh one
+			if p.fetches[messageId] == f {
+				delete(p.fetches, messageId)
+			}
+			f.cancel()
+		}
+		p.fetchesMutex.Unlock()
+		return nil, ctx.Err()
+	}
 }
 
 func (p *Pool) Close() {

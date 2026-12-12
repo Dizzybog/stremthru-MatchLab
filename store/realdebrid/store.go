@@ -2,6 +2,7 @@ package realdebrid
 
 import (
 	"errors"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -131,9 +132,14 @@ func (c *StoreClient) addIdHashMapCache(params request.Context, id, hash string)
 	defer c.idsByHashCacheMutex.Unlock()
 
 	c.hashByIdCache.Add(c.getCacheKey(params, id), hash)
+	// cached maps are shared with readers (AddMagnet ranges over them without
+	// the lock), so they must never be modified in place.
 	ids := map[string]bool{}
 	if c.idsByHashCache.Get(c.getCacheKey(params, hash), &ids) {
-		ids[id] = true
+		if !ids[id] {
+			ids = maps.Clone(ids)
+			ids[id] = true
+		}
 		c.idsByHashCache.Add(c.getCacheKey(params, hash), ids)
 	} else {
 		c.idsByHashCache.Add(c.getCacheKey(params, hash), map[string]bool{id: true})
@@ -147,7 +153,10 @@ func (c *StoreClient) removeIdHashMapCache(params request.Context, id, hash stri
 	c.hashByIdCache.Remove(c.getCacheKey(params, id))
 	ids := map[string]bool{}
 	if c.idsByHashCache.Get(c.getCacheKey(params, hash), &ids) {
-		delete(ids, id)
+		if _, ok := ids[id]; ok {
+			ids = maps.Clone(ids)
+			delete(ids, id)
+		}
 		if len(ids) == 0 {
 			c.idsByHashCache.Remove(c.getCacheKey(params, hash))
 		} else {
@@ -183,7 +192,20 @@ func (c *StoreClient) GetUser(params *store.GetUserParams) (*store.User, error) 
 
 func shouldRemoveTorrent(t *GetTorrentInfoData) bool {
 	status := t.Status
-	return (status == TorrentStatusMagnetError || status == TorrentStatusError || status == TorrentStatusVirus || status == TorrentStatusDead) || ((status == TorrentStatusQueued || status == TorrentStatusDownloading || status == TorrentStatusDownloaded) && len(getSelectedFileIdsFromTorrent(t)) != len(getVideoFileIdsFromTorrent(t)))
+	return status == TorrentStatusMagnetError || status == TorrentStatusError || status == TorrentStatusVirus || status == TorrentStatusDead
+}
+
+func shouldSkipTorrent(t *GetTorrentInfoData) bool {
+	status := t.Status
+	if status != TorrentStatusQueued && status != TorrentStatusDownloading && status != TorrentStatusDownloaded {
+		return false
+	}
+	for _, f := range t.Files {
+		if f.Selected != 1 && core.HasVideoExtension(f.Path) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *StoreClient) waitForTorrentStatus(ctx store.Ctx, t *GetTorrentInfoData, status TorrentStatus, maxRetry int, retryInterval time.Duration) (*GetTorrentInfoData, error) {
@@ -278,16 +300,18 @@ func (c *StoreClient) AddMagnet(params *store.AddMagnetParams) (*store.AddMagnet
 		if err != nil {
 			return nil, err
 		}
-		t = &tInfo.Data
 		if shouldRemoveTorrent(&tInfo.Data) {
 			_, err := c.RemoveMagnet(&store.RemoveMagnetParams{
 				Ctx: params.Ctx,
-				Id:  t.Id,
+				Id:  tInfo.Data.Id,
 			})
 			if err != nil {
 				return nil, err
 			}
-			t = nil
+			continue
+		}
+		if !shouldSkipTorrent(&tInfo.Data) {
+			t = &tInfo.Data
 		}
 	}
 
@@ -318,6 +342,7 @@ func (c *StoreClient) AddMagnet(params *store.AddMagnetParams) (*store.AddMagnet
 			}
 			id = res.Data.Id
 		}
+		c.addIdHashMapCache(params, id, magnet.Hash)
 		start := time.Now()
 		tInfo, err := c.client.GetTorrentInfo(&GetTorrentInfoParams{
 			Ctx: params.Ctx,
@@ -486,13 +511,14 @@ func (c *StoreClient) GetMagnet(params *store.GetMagnetParams) (*store.GetMagnet
 	}
 	totalLinks := len(res.Data.Links)
 	if data.Status == store.MagnetStatusDownloaded {
+		linksMatch := totalLinks == len(getSelectedFileIdsFromTorrent(&res.Data))
 		source := string(c.GetName().Code())
 		idx := -1
 		for _, f := range res.Data.Files {
 			if f.Selected == 1 {
 				idx++
 				link := ""
-				if totalLinks >= idx+1 {
+				if linksMatch {
 					link = LockedFileLink("").Create(res.Data.Id, res.Data.Links[idx])
 				}
 				smFile := f.toStoreMagnetFile()

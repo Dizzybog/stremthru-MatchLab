@@ -2,6 +2,7 @@ package nntp_test
 
 import (
 	"context"
+	"net"
 	"sync"
 	"testing"
 	"time"
@@ -114,6 +115,41 @@ func TestPool_AcquireMultiple(t *testing.T) {
 	stats = pool.Stat()
 	assert.Equal(t, int32(0), stats.AcquiredResources())
 	assert.Equal(t, int32(3), stats.IdleResources())
+}
+
+func TestPool_Acquire_HealthCheckFailed(t *testing.T) {
+	server := nntptest.NewServer(t, "200 NNTP Service Ready")
+	// The server answers the first DATE, and fails every one after.
+	server.SetResponse("DATE", "500 Command not recognized")
+	server.Start(t)
+	pool, err := NewPool(&PoolConfig{
+		ConnectionConfig: ConnectionConfig{Host: server.Host(), Port: server.Port()},
+		MaxSize:          1,
+	})
+	require.NoError(t, err)
+
+	conn, err := pool.Acquire(t.Context())
+	require.NoError(t, err)
+	conn.Destroy()
+
+	_, err = pool.Acquire(t.Context())
+	require.Error(t, err)
+	assert.Equal(t, PoolStateOffline, pool.GetState(), "provider failure is accounted")
+	// A destroyed connection leaves the count once closed, in the background.
+	assert.Eventually(t, func() bool {
+		return pool.Stat().AcquiredResources() == 0
+	}, time.Second, time.Millisecond, "connection is not left acquired")
+
+	closed := make(chan struct{})
+	go func() {
+		pool.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close waits for a leaked connection")
+	}
 }
 
 func TestPool_AcquireForGroup(t *testing.T) {
@@ -480,4 +516,43 @@ func TestPool_AuthenticationFailed(t *testing.T) {
 	nntpErr, ok := err.(*Error)
 	require.True(t, ok)
 	assert.Equal(t, ErrorCodeAuthentication, nntpErr.Code)
+}
+
+func TestPool_AcquireCallerDeadline(t *testing.T) {
+	server := nntptest.NewServer(t, "200 NNTP Service Ready")
+	server.Start(t)
+	pool := nntptest.NewPool(t, server, &PoolConfig{MaxSize: 1})
+
+	conn, err := pool.Acquire(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(conn.Release) // before the pool closes, which waits for it
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	_, err = pool.Acquire(ctx)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Equal(t, PoolStateOnline, pool.GetState(), "caller's deadline is no provider failure")
+}
+
+func TestPool_AcquireConnectionRefused(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := listener.Addr().(*net.TCPAddr)
+	require.NoError(t, listener.Close())
+
+	pool, err := NewPool(&PoolConfig{
+		ConnectionConfig: ConnectionConfig{Host: addr.IP.String(), Port: addr.Port},
+		MaxSize:          1,
+	})
+	require.NoError(t, err)
+	defer pool.Close()
+
+	// A caller's context with a deadline yet to come does not hide the
+	// provider's failure.
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	_, err = pool.Acquire(ctx)
+	require.Error(t, err)
+	assert.NotErrorIs(t, err, context.DeadlineExceeded)
+	assert.Equal(t, PoolStateOffline, pool.GetState())
 }

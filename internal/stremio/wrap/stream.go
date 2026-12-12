@@ -27,6 +27,7 @@ import (
 var lazyPullTorz = config.Stremio.Torz.LazyPull
 
 func (ud UserData) fetchStream(ctx *Ctx, r *http.Request, rType, id string) (*stremio.StreamHandlerResponse, error) {
+	ud.loadTransformers(r)
 	log := ctx.Log
 
 	filter, filter_err := ud.GetFilter()
@@ -61,13 +62,18 @@ func (ud UserData) fetchStream(ctx *Ctx, r *http.Request, rType, id string) (*st
 	isImdbStremId := strings.HasPrefix(stremId, "tt")
 	torrentInfoCategory := torrent_info.GetCategoryFromStremId(stremId, rType)
 
+	// pullWg tracks the synchronous buddy pull; only the torz listing below
+	// reads what it stores, so the upstream fetches do not wait for it.
+	var pullWg sync.WaitGroup
 	nsid, err := torrent_stream.NormalizeStreamId(stremId)
 	if err == nil {
 		cleanSId := nsid.ToClean()
 		if !ud.IncludeTorz || lazyPullTorz {
 			go buddy.PullTorrentsByStremId(cleanSId, "")
 		} else {
-			buddy.PullTorrentsByStremId(cleanSId, "")
+			pullWg.Go(func() {
+				buddy.PullTorrentsByStremId(cleanSId, "")
+			})
 		}
 
 		torznab_indexer_syncinfo.QueueJob(nsid.String())
@@ -82,6 +88,7 @@ func (ud UserData) fetchStream(ctx *Ctx, r *http.Request, rType, id string) (*st
 	if ud.IncludeTorz {
 		chunkIdxOffset = 1
 		wg.Go(func() {
+			pullWg.Wait()
 
 			hashes, err := torrent_info.ListHashesByStremId(stremId)
 			if err != nil {
@@ -129,6 +136,7 @@ func (ud UserData) fetchStream(ctx *Ctx, r *http.Request, rType, id string) (*st
 		wg.Go(func() {
 			up := &upstreams[i]
 			res, err := addon.FetchStream(&stremio_addon.FetchStreamParams{
+				Ctx:      stremio_addon.Ctx{Context: r.Context()},
 				BaseURL:  up.baseUrl,
 				Type:     rType,
 				Id:       id,
@@ -170,14 +178,22 @@ func (ud UserData) fetchStream(ctx *Ctx, r *http.Request, rType, id string) (*st
 				if len(tInfos) > 0 {
 					worker.TorrentPusherQueue.Queue(stremId)
 				}
-				go torrent_info.Upsert(tInfos, torrentInfoCategory, false)
+				go func() {
+					// keep the pulled torrents stored before the upstream ones
+					pullWg.Wait()
+					torrent_info.Upsert(tInfos, torrentInfoCategory, false)
+				}()
 			}
 			chunks[idx] = wstreams
 		})
 	}
 	wg.Wait()
 
-	allStreams := []WrappedStream{}
+	streamsCount := 0
+	for i := range chunks {
+		streamsCount += len(chunks[i])
+	}
+	allStreams := make([]WrappedStream, 0, streamsCount)
 	if ud.IncludeTorz {
 		if errs[0] != nil {
 			log.Error("failed to fetch torz streams", "error", errs[0])
@@ -189,7 +205,7 @@ func (ud UserData) fetchStream(ctx *Ctx, r *http.Request, rType, id string) (*st
 		idx := i + chunkIdxOffset
 		hostname := upstreams[i].baseUrl.Hostname()
 		if errs[idx] != nil {
-			log.Error("failed to fetch streams", "error", errs[idx], "hostname", hostname)
+			log.Log(fetchErrorLevel(r, errs[idx]), "failed to fetch streams", "error", errs[idx], "hostname", hostname)
 		} else {
 			allStreams = append(allStreams, chunks[idx]...)
 		}
