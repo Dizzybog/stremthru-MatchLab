@@ -93,7 +93,7 @@ func TestRecordAndMatchLabSaveDoNotDeadlock(t *testing.T) {
 					rand.Shuffle(len(batch), func(a, b int) { batch[a], batch[b] = batch[b], batch[a] })
 				}
 				// Bypass the in-memory write cache, so every call writes.
-				torrent_stream.ForgetRecordsForTesting(batch)
+				torrent_stream.ForgetRecords(batch)
 				collect(torrent_stream.Record(batch, false))
 			}
 		})
