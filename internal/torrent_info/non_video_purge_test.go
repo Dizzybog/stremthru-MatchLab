@@ -61,11 +61,11 @@ func TestPurgeNonVideoTorrents(t *testing.T) {
 
 	removed := map[string]string{
 		"no video, mapped":  insertPurgeTestTorrent(t, "1", "Some Album", 30, []string{"tt0000001"}, true, purgeTestFile{path: "/a.flac", size: 20, sid: "tt0000001"}, nfo),
-		"part of a pack":    insertPurgeTestTorrent(t, "5", "Big Pack", 100000, nil, false, nfo),
 		"video file title":  insertPurgeTestTorrent(t, "6", "Movie.2020.mkv", 10, nil, false, nfo),
 		"no video, no info": insertPurgeTestTorrent(t, "2", "", 0, nil, false, nfo),
 	}
 	kept := map[string]string{
+		"part of a pack":      insertPurgeTestTorrent(t, "5", "Big Pack", 100000, nil, false, nfo),
 		"has a video":         insertPurgeTestTorrent(t, "3", "Movie", 1010, nil, false, video, nfo),
 		"video, no match":     insertPurgeTestTorrent(t, "4", "Unknown", 1000, []string{"*"}, false, video),
 		"no files, no match":  insertPurgeTestTorrent(t, "7", "Unknown", 1000, []string{"*"}, false),
@@ -74,7 +74,7 @@ func TestPurgeNonVideoTorrents(t *testing.T) {
 
 	stats, err := PurgeNonVideoTorrents(nil)
 	require.NoError(t, err)
-	require.Equal(t, int64(4), stats.NoVideo)
+	require.Equal(t, int64(3), stats.NoVideo)
 	for name, hash := range removed {
 		require.Zero(t, torrentRowCount(t, hash), name)
 	}

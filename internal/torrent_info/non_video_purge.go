@@ -23,7 +23,8 @@ var nonVideoPurgePause = 200 * time.Millisecond
 
 // PurgeNonVideoTorrents removes, from torrent_stream, torrent_info, imdb_torrent and
 // anidb_torrent, the torrents whose files in torrent_stream hold no video.
-// Torrents without rows in torrent_stream are never touched.
+// Torrents without rows in torrent_stream are never touched, nor are those
+// whose known files are less than 90% of their size.
 //
 // It works through torrent_stream in hash order, nonVideoPurgeBatchSize hashes
 // per short transaction. onProgress, if set, receives the running totals.
@@ -74,28 +75,64 @@ func listHashesAfter(query, after string) ([]string, error) {
 }
 
 // noVideoHashes returns the hashes, of those given, that have files in
-// torrent_stream and no video among them.
+// torrent_stream and no video among them. A torrent whose known files are
+// less than 90% of its size is kept: DHT and indexers often store only some
+// files of a torrent, and the rest may hold a video.
 func noVideoHashes(hashes []string) ([]string, error) {
 	cond, args := db.InStringValues(hashes)
-	rows, err := db.Query("SELECT h, p FROM "+ts.TableName+" WHERE h "+cond, args...)
+	rows, err := db.Query("SELECT h, p, s FROM "+ts.TableName+" WHERE h "+cond, args...)
+	if err != nil {
+		return nil, err
+	}
+	hasVideo := map[string]bool{}
+	knownSize := map[string]int64{}
+	for rows.Next() {
+		var hash, path string
+		var size int64
+		if err := rows.Scan(&hash, &path, &size); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		hasVideo[hash] = hasVideo[hash] || core.HasVideoExtension(path)
+		knownSize[hash] += max(size, 0)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	candidates := []string{}
+	for _, hash := range hashes {
+		if video, known := hasVideo[hash]; known && !video {
+			candidates = append(candidates, hash)
+		}
+	}
+	if len(candidates) == 0 {
+		return candidates, nil
+	}
+	cond, args = db.InStringValues(candidates)
+	rows, err = db.Query("SELECT hash, size FROM "+TableName+" WHERE hash "+cond, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	hasVideo := map[string]bool{}
+	partial := map[string]struct{}{}
 	for rows.Next() {
-		var hash, path string
-		if err := rows.Scan(&hash, &path); err != nil {
+		var hash string
+		var size int64
+		if err := rows.Scan(&hash, &size); err != nil {
 			return nil, err
 		}
-		hasVideo[hash] = hasVideo[hash] || core.HasVideoExtension(path)
+		if size > 0 && knownSize[hash] < size/10*9 {
+			partial[hash] = struct{}{}
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	remove := []string{}
-	for _, hash := range hashes {
-		if video, known := hasVideo[hash]; known && !video {
+	remove := candidates[:0]
+	for _, hash := range candidates {
+		if _, ok := partial[hash]; !ok {
 			remove = append(remove, hash)
 		}
 	}

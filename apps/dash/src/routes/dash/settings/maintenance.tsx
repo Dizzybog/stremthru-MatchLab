@@ -80,8 +80,9 @@ function NonVideoPurgeSection() {
       <p className="text-muted-foreground text-sm">
         Removes torrents that have files in torrent_stream but no video file
         from torrent_info, torrent_stream, imdb_torrent and anidb_torrent.
-        Torrents without rows in torrent_stream are kept. It runs in the
-        background in small batches.
+        Torrents without rows in torrent_stream, and torrents whose known files
+        are less than 90% of their size, are kept. It runs in the background in
+        small batches.
       </p>
 
       {data && data.status !== "idle" && (
