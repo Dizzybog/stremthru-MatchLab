@@ -932,6 +932,13 @@ func Upsert(items []TorrentInfoInsertData, category TorrentInfoCategory, discard
 		return nil
 	}
 
+	// Rows are written, and so locked, in hash order: concurrent writers
+	// that lock the same rows in different orders deadlock.
+	items = slices.Clone(items)
+	slices.SortStableFunc(items, func(a, b TorrentInfoInsertData) int {
+		return strings.Compare(a.Hash, b.Hash)
+	})
+
 	streamItems := []ts.InsertData{}
 
 	errs := []error{}
@@ -2052,6 +2059,16 @@ func ResetMatchLabMappingsByHashes(hashes []string, includeParsing bool) error {
 	}
 	defer tx.Rollback()
 
+	// torrent_stream rows first, then torrent_info, each in hash order: the
+	// lock order of torrent_stream.Record and the MatchLab mapping save.
+	hashes = slices.Sorted(slices.Values(hashes))
+	for chunk := range slices.Chunk(hashes, 200) {
+		cond, args := db.InStringValues(chunk)
+		if _, err = tx.Exec("UPDATE torrent_stream SET sid = '*', asid = '' WHERE h "+cond+
+			" AND (sid != '*' OR asid != '')", args...); err != nil {
+			return err
+		}
+	}
 	for chunk := range slices.Chunk(hashes, 200) {
 		cond, args := db.InStringValues(chunk)
 		query := "UPDATE torrent_info SET matchlab_mapped_at = NULL, matchlab_retry_at = NULL, matchlab_retry_count = 0, " +
@@ -2066,10 +2083,6 @@ func ResetMatchLabMappingsByHashes(hashes []string, includeParsing bool) error {
 			return err
 		}
 		if _, err = tx.Exec("DELETE FROM anidb_torrent WHERE hash "+cond, args...); err != nil {
-			return err
-		}
-		if _, err = tx.Exec("UPDATE torrent_stream SET sid = '*', asid = '' WHERE h "+cond+
-			" AND (sid != '*' OR asid != '')", args...); err != nil {
 			return err
 		}
 	}
@@ -2097,21 +2110,27 @@ func ResetMatchLabIdentitiesForNativeMatching(hashes []string) error {
 		return err
 	}
 	defer tx.Rollback()
+	// torrent_stream rows first, then torrent_info, then the id maps, each in
+	// hash order: the lock order of the other writers of these tables.
+	hashes = slices.Sorted(slices.Values(hashes))
 	for chunk := range slices.Chunk(hashes, 200) {
 		cond, args := db.InStringValues(chunk)
-		if _, err := tx.Exec("DELETE FROM imdb_torrent WHERE hash "+cond, args...); err != nil {
-			return err
-		}
-		if _, err := tx.Exec("DELETE FROM anidb_torrent WHERE hash "+cond, args...); err != nil {
-			return err
-		}
 		if _, err := tx.Exec("UPDATE torrent_stream SET sid = '', asid = '' WHERE h "+cond, args...); err != nil {
 			return err
 		}
+	}
+	for chunk := range slices.Chunk(hashes, 200) {
+		cond, args := db.InStringValues(chunk)
 		if _, err := tx.Exec(
 			"UPDATE torrent_info SET matchlab_mapped_at = NULL, matchlab_retry_at = NULL, matchlab_parse_retry_at = NULL WHERE hash "+cond,
 			args...,
 		); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("DELETE FROM imdb_torrent WHERE hash "+cond, args...); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("DELETE FROM anidb_torrent WHERE hash "+cond, args...); err != nil {
 			return err
 		}
 	}
