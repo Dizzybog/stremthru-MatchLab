@@ -2,6 +2,7 @@ package torrent_stream
 
 import (
 	"bytes"
+	"cmp"
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
@@ -796,7 +797,17 @@ func GetWriteCacheStats() (hit int64, miss int64) {
 // unchanged torrent again (a feed scrape, a search, a debrid check, or after
 // the in-memory write cache expired or the process restarted) must not remap
 // it. A dashboard reset still remaps every torrent.
-func recordChunk(query string, args []any) (map[string]struct{}, error) {
+func recordChunk(query string, args []any) (changed map[string]struct{}, err error) {
+	err = db.RetryOnBusy(func() error {
+		changed, err = recordChunkOnce(query, args)
+		return err
+	})
+	return changed, err
+}
+
+// recordChunkOnce locks torrent_stream rows before torrent_info rows, the
+// order every transaction that writes both tables uses.
+func recordChunkOnce(query string, args []any) (map[string]struct{}, error) {
 	tx, err := db.Begin()
 	if err != nil {
 		return nil, err
@@ -826,6 +837,7 @@ func recordChunk(query string, args []any) (map[string]struct{}, error) {
 		for hash := range changed {
 			hashes = append(hashes, hash)
 		}
+		slices.Sort(hashes)
 		cond, condArgs := db.InStringValues(hashes)
 		if _, err := tx.Exec("UPDATE torrent_info SET matchlab_mapped_at = NULL, matchlab_retry_at = NULL, matchlab_retry_count = 0, "+
 			"matchlab_file_revision = matchlab_file_revision + 1 WHERE hash "+cond, condArgs...); err != nil {
@@ -839,6 +851,13 @@ func Record(items []InsertData, discardIdx bool) error {
 	if len(items) == 0 {
 		return nil
 	}
+
+	// Rows are written, and so locked, in (hash, path) order: concurrent
+	// writers that lock the same rows in different orders deadlock.
+	items = slices.Clone(items)
+	slices.SortStableFunc(items, func(a, b InsertData) int {
+		return cmp.Or(strings.Compare(a.Hash, b.Hash), strings.Compare(a.Path, b.Path))
+	})
 
 	errs := []error{}
 	for cItems := range slices.Chunk(items, 150) {
@@ -1103,4 +1122,12 @@ func GetStats() (*Stats, error) {
 		stats.TotalCount += count
 	}
 	return &stats, nil
+}
+
+// ForgetRecordsForTesting drops items from the in-memory write cache, so the
+// next Record of them writes to the database.
+func ForgetRecordsForTesting(items []InsertData) {
+	for _, item := range items {
+		prevRecordCache.Remove(prevRecordCacheKey(item.Hash + ":" + item.Path))
+	}
 }

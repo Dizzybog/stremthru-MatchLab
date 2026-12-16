@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"errors"
 	"log"
+	"math/rand/v2"
 	"net/url"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/MunifTanjim/stremthru/internal/config"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/mattn/go-sqlite3"
@@ -112,8 +114,18 @@ type Executor interface {
 
 var getExec = func(db Executor) dbExec {
 	if Dialect == DBDialectPostgres {
-		return func(query string, args ...any) (sql.Result, error) {
-			return db.Exec(adaptQuery(query), args...)
+		if _, inTx := db.(*sql.Tx); inTx {
+			// A deadlock aborts the whole transaction: only its owner can retry.
+			return func(query string, args ...any) (sql.Result, error) {
+				return db.Exec(adaptQuery(query), args...)
+			}
+		}
+		return func(query string, args ...any) (r sql.Result, err error) {
+			err = RetryOnBusy(func() error {
+				r, err = db.Exec(adaptQuery(query), args...)
+				return err
+			})
+			return r, err
 		}
 	}
 
@@ -129,11 +141,23 @@ var getExec = func(db Executor) dbExec {
 var busyRetryCount = 2
 var busyRetryDelay = 2 * time.Second
 
-// RetryOnBusy runs fn, and runs it again if it fails with SQLITE_BUSY. Use it
-// for a write that does not go through Exec. fn must be safe to run again.
+var deadlockRetryCount = 3
+
+// RetryOnBusy runs fn, and runs it again if it fails with SQLITE_BUSY, or on
+// PostgreSQL with a deadlock. Use it for a write that does not go through
+// Exec, or for a whole transaction. fn must be safe to run again.
 func RetryOnBusy(fn func() error) error {
 	err := fn()
 	if Dialect == DBDialectPostgres {
+		for retryLeft := deadlockRetryCount; err != nil && retryLeft > 0; retryLeft-- {
+			var e *pgconn.PgError
+			if !errors.As(err, &e) || e.Code != "40P01" { // deadlock_detected
+				return err
+			}
+			// Jitter, so the transactions that deadlocked do not collide again.
+			time.Sleep(time.Duration(20+rand.IntN(80)) * time.Millisecond)
+			err = fn()
+		}
 		return err
 	}
 	for retryLeft := busyRetryCount; err != nil && retryLeft > 0; retryLeft-- {
