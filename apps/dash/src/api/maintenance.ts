@@ -7,13 +7,22 @@ export type MaintenanceStatus = {
   is_active: boolean;
 };
 
-export type NonVideoPurgeStatus = {
+export type TorrentPurgeOptions = {
+  no_match: boolean;
+  non_video: boolean;
+  too_small: boolean;
+};
+
+export type TorrentPurgeStatus = {
   checked: number;
   daily: boolean;
   error?: string;
   id?: string;
+  no_match: number;
   no_video: number;
+  options: TorrentPurgeOptions;
   status: "done" | "failed" | "idle" | "interrupted" | "started";
+  too_small: number;
   trigger?: "daily" | "manual";
   updated_at?: string;
 };
@@ -47,47 +56,49 @@ export function useMaintenanceStatus() {
   });
 }
 
-export function useNonVideoPurgeMutation() {
+export function useTorrentPurgeMutation() {
   const queryClient = useQueryClient();
   const onSuccess = async () => {
     await queryClient.invalidateQueries({
-      queryKey: ["/maintenance/purge-non-video"],
+      queryKey: ["/maintenance/purge-torrents"],
     });
   };
 
   const start = useMutation({
     mutationFn: async () => {
-      const { data } = await api<NonVideoPurgeStatus>(
-        "POST /maintenance/purge-non-video",
+      const { data } = await api<TorrentPurgeStatus>(
+        "POST /maintenance/purge-torrents",
       );
       return data;
     },
     onSuccess,
   });
 
-  const setDaily = useMutation({
-    mutationFn: async (daily: boolean) => {
-      const { data } = await api<NonVideoPurgeStatus>(
-        "PATCH /maintenance/purge-non-video",
-        { body: { daily } },
+  const update = useMutation({
+    mutationFn: async (
+      body: { daily: boolean } | { options: TorrentPurgeOptions },
+    ) => {
+      const { data } = await api<TorrentPurgeStatus>(
+        "PATCH /maintenance/purge-torrents",
+        { body },
       );
       return data;
     },
     onSuccess,
   });
 
-  return { setDaily, start };
+  return { start, update };
 }
 
-export function useNonVideoPurgeStatus() {
+export function useTorrentPurgeStatus() {
   return useQuery({
     queryFn: async () => {
-      const { data } = await api<NonVideoPurgeStatus>(
-        "/maintenance/purge-non-video",
+      const { data } = await api<TorrentPurgeStatus>(
+        "/maintenance/purge-torrents",
       );
       return data;
     },
-    queryKey: ["/maintenance/purge-non-video"],
+    queryKey: ["/maintenance/purge-torrents"],
     refetchInterval: (query) =>
       query.state.data?.status === "started" ? 2000 : false,
   });

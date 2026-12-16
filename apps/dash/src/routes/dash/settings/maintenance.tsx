@@ -4,10 +4,11 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import {
+  type TorrentPurgeOptions,
   useMaintenanceMutation,
   useMaintenanceStatus,
-  useNonVideoPurgeMutation,
-  useNonVideoPurgeStatus,
+  useTorrentPurgeMutation,
+  useTorrentPurgeStatus,
 } from "@/api/maintenance";
 import {
   AlertDialog,
@@ -35,105 +36,59 @@ export const Route = createFileRoute("/dash/settings/maintenance")({
   },
 });
 
-function NonVideoPurgeSection() {
-  const status = useNonVideoPurgeStatus();
-  const { setDaily, start } = useNonVideoPurgeMutation();
-  const data = status.data;
-  const isRunning = data?.status === "started";
+const purgeFilters: {
+  danger?: boolean;
+  description: string;
+  key: keyof TorrentPurgeOptions;
+  label: string;
+}[] = [
+  {
+    description:
+      "Torrents that have files in torrent_stream but no video file. Torrents without rows in torrent_stream, and torrents whose known files are less than 90% of their size, are kept.",
+    key: "non_video",
+    label: "No video",
+  },
+  {
+    description:
+      "Torrents smaller than 15 MB. Torrents of unknown size are kept.",
+    key: "too_small",
+    label: "Smaller than 15 MB",
+  },
+  {
+    danger: true,
+    description:
+      "Torrents without an IMDb or anime match, in imdb_torrent, anidb_torrent or on any file in torrent_stream. Torrents MatchLab has not tried yet are kept.",
+    key: "no_match",
+    label: "No IMDb or anime match",
+  },
+];
 
-  const handleStart = () => {
-    toast.promise(start.mutateAsync(), {
-      error(err: unknown) {
-        return extractErrorMessages(err).join(", ") || "Failed to start";
-      },
-      loading: "Starting non-video purge...",
-      success: "Non-video purge started!",
-    });
-  };
-
-  const handleDaily = (daily: boolean) => {
-    toast.promise(setDaily.mutateAsync(daily), {
-      error(err: unknown) {
-        return extractErrorMessages(err).join(", ") || "Failed to save";
-      },
-      loading: "Saving...",
-      success: daily ? "Daily non-video purge on" : "Daily non-video purge off",
-    });
-  };
-
+function PurgeFilterSwitch({
+  description,
+  disabled,
+  id,
+  label,
+  onCheckedChange,
+  value,
+}: {
+  description: string;
+  disabled: boolean;
+  id: string;
+  label: string;
+  onCheckedChange: (checked: boolean) => void;
+  value: boolean;
+}) {
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Non-Video Purge</h2>
-        {data && data.status !== "idle" && (
-          <Badge
-            variant={
-              data.status === "failed" || data.status === "interrupted"
-                ? "destructive"
-                : "secondary"
-            }
-          >
-            {data.status === "started" ? "Running" : data.status}
-          </Badge>
-        )}
-      </div>
-      <p className="text-muted-foreground text-sm">
-        Removes torrents that have files in torrent_stream but no video file
-        from torrent_info, torrent_stream, imdb_torrent and anidb_torrent.
-        Torrents without rows in torrent_stream, and torrents whose known files
-        are less than 90% of their size, are kept. It runs in the background in
-        small batches.
-      </p>
-
-      {data && data.status !== "idle" && (
-        <div className="text-muted-foreground text-sm">
-          {data.trigger === "daily" ? "Daily run" : "Manual run"}
-          {data.updated_at &&
-            `, ${DateTime.fromISO(data.updated_at).toLocaleString(DateTime.DATETIME_MED)}`}
-          : checked <strong>{data.checked}</strong>, removed{" "}
-          <strong>{data.no_video}</strong> without video.
-          {data.error && (
-            <div className="text-destructive mt-1">{data.error}</div>
-          )}
-        </div>
-      )}
-
-      <div className="flex flex-wrap items-center gap-6">
-        <AlertDialog>
-          <AlertDialogTrigger asChild>
-            <Button
-              disabled={isRunning || start.isPending}
-              variant="destructive"
-            >
-              {isRunning ? "Purge Running..." : "Purge Non-Video Torrents"}
-            </Button>
-          </AlertDialogTrigger>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Purge non-video torrents?</AlertDialogTitle>
-              <AlertDialogDescription>
-                Removed torrents are deleted from the database. They come back
-                only if an indexer, DHT or a debrid store reports them again.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction onClick={handleStart}>
-                Purge Non-Video Torrents
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-
-        <div className="flex items-center gap-2">
-          <Switch
-            checked={data?.daily ?? false}
-            disabled={!data || setDaily.isPending}
-            id="non-video-purge-daily"
-            onCheckedChange={handleDaily}
-          />
-          <Label htmlFor="non-video-purge-daily">Daily non-video purge</Label>
-        </div>
+    <div className="flex items-start gap-3">
+      <Switch
+        checked={value}
+        disabled={disabled}
+        id={id}
+        onCheckedChange={onCheckedChange}
+      />
+      <div className="flex flex-col gap-1">
+        <Label htmlFor={id}>{label}</Label>
+        <p className="text-muted-foreground text-sm">{description}</p>
       </div>
     </div>
   );
@@ -250,7 +205,143 @@ function RouteComponent() {
 
       <Separator />
 
-      <NonVideoPurgeSection />
+      <TorrentPurgeSection />
+    </div>
+  );
+}
+
+function TorrentPurgeSection() {
+  const status = useTorrentPurgeStatus();
+  const { start, update } = useTorrentPurgeMutation();
+  const data = status.data;
+  const isRunning = data?.status === "started";
+  const options = data?.options;
+  const nothingSelected =
+    !options || !(options.non_video || options.too_small || options.no_match);
+
+  const save = (
+    body: { daily: boolean } | { options: TorrentPurgeOptions },
+  ) => {
+    toast.promise(update.mutateAsync(body), {
+      error(err: unknown) {
+        return extractErrorMessages(err).join(", ") || "Failed to save";
+      },
+      loading: "Saving...",
+      success: "Saved",
+    });
+  };
+
+  const handleStart = () => {
+    toast.promise(start.mutateAsync(), {
+      error(err: unknown) {
+        return extractErrorMessages(err).join(", ") || "Failed to start";
+      },
+      loading: "Starting torrent purge...",
+      success: "Torrent purge started!",
+    });
+  };
+
+  const renderFilter = (filter: (typeof purgeFilters)[number]) => (
+    <PurgeFilterSwitch
+      description={filter.description}
+      disabled={!options || update.isPending || isRunning}
+      id={`torrent-purge-${filter.key}`}
+      key={filter.key}
+      label={filter.label}
+      onCheckedChange={(checked) =>
+        options && save({ options: { ...options, [filter.key]: checked } })
+      }
+      value={options?.[filter.key] ?? false}
+    />
+  );
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-semibold">Torrent Purge</h2>
+        {data && data.status !== "idle" && (
+          <Badge
+            variant={
+              data.status === "failed" || data.status === "interrupted"
+                ? "destructive"
+                : "secondary"
+            }
+          >
+            {data.status === "started" ? "Running" : data.status}
+          </Badge>
+        )}
+      </div>
+      <p className="text-muted-foreground text-sm">
+        Removes the torrents the selected filters match from torrent_info,
+        torrent_stream, imdb_torrent and anidb_torrent. It runs in the
+        background in small batches. The daily run uses the same filters.
+      </p>
+
+      {data && data.status !== "idle" && (
+        <div className="text-muted-foreground text-sm">
+          {data.trigger === "daily" ? "Daily run" : "Manual run"}
+          {data.updated_at &&
+            `, ${DateTime.fromISO(data.updated_at).toLocaleString(DateTime.DATETIME_MED)}`}
+          : checked <strong>{data.checked}</strong>, removed{" "}
+          <strong>{data.no_video}</strong> without video,{" "}
+          <strong>{data.too_small}</strong> under 15 MB and{" "}
+          <strong>{data.no_match}</strong> without a match.
+          {data.error && (
+            <div className="text-destructive mt-1">{data.error}</div>
+          )}
+        </div>
+      )}
+
+      <div className="flex flex-col gap-4">
+        {purgeFilters.filter((f) => !f.danger).map(renderFilter)}
+      </div>
+
+      <div className="border-destructive/50 flex flex-col gap-4 rounded-md border p-4">
+        <h3 className="text-destructive font-semibold">Danger Zone</h3>
+        {purgeFilters.filter((f) => f.danger).map(renderFilter)}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-6">
+        <AlertDialog>
+          <AlertDialogTrigger asChild>
+            <Button
+              disabled={isRunning || start.isPending || nothingSelected}
+              variant="destructive"
+            >
+              {isRunning ? "Purge Running..." : "Purge"}
+            </Button>
+          </AlertDialogTrigger>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Purge torrents?</AlertDialogTitle>
+              <AlertDialogDescription>
+                Removes{" "}
+                {purgeFilters
+                  .filter((f) => options?.[f.key])
+                  .map((f) => f.label.toLowerCase())
+                  .join(", ")}{" "}
+                torrents. Removed torrents are deleted from the database. They
+                come back only if an indexer, DHT or a debrid store reports them
+                again.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction onClick={handleStart}>Purge</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+
+        <div className="flex items-center gap-2">
+          <Switch
+            checked={data?.daily ?? false}
+            disabled={!data || update.isPending}
+            id="torrent-purge-daily"
+            onCheckedChange={(daily) => save({ daily })}
+          />
+          <Label htmlFor="torrent-purge-daily">Daily purge</Label>
+        </div>
+      </div>
     </div>
   );
 }
