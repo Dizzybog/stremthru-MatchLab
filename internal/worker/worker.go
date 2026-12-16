@@ -878,13 +878,13 @@ func InitWorkers() func() {
 		workers = append(workers, worker)
 	}
 
-	stopNonVideoPurge := func() {}
+	stopTorrentPurge := func() {}
 	if config.Feature.HasTorz() {
-		stopNonVideoPurge = startNonVideoPurgeScheduler()
+		stopTorrentPurge = startTorrentPurgeScheduler()
 	}
 
 	return func() {
-		stopNonVideoPurge()
+		stopTorrentPurge()
 		for _, worker := range workers {
 			worker.scheduler.Stop()
 		}

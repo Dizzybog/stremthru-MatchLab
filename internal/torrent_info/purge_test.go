@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/MunifTanjim/stremthru/internal/config"
 	"github.com/MunifTanjim/stremthru/internal/db"
 	"github.com/stretchr/testify/require"
 )
@@ -50,11 +51,11 @@ func torrentRowCount(t *testing.T, hash string) int {
 	return total
 }
 
-func TestPurgeNonVideoTorrents(t *testing.T) {
+func TestPurgeTorrents(t *testing.T) {
 	setupTestDB(t)
-	prevPause := nonVideoPurgePause
-	nonVideoPurgePause = 0
-	t.Cleanup(func() { nonVideoPurgePause = prevPause })
+	prevPause := purgePause
+	purgePause = 0
+	t.Cleanup(func() { purgePause = prevPause })
 
 	video := purgeTestFile{path: "/Movie.mkv", size: 1000, sid: "*"}
 	nfo := purgeTestFile{path: "/Movie.nfo", size: 10, sid: "*"}
@@ -72,7 +73,7 @@ func TestPurgeNonVideoTorrents(t *testing.T) {
 		"no files, has match": insertPurgeTestTorrent(t, "8", "Movie", 1000, []string{"tt0000004"}, false),
 	}
 
-	stats, err := PurgeNonVideoTorrents(nil)
+	stats, err := PurgeTorrents(PurgeOptions{NonVideo: true}, nil)
 	require.NoError(t, err)
 	require.Equal(t, int64(3), stats.NoVideo)
 	for name, hash := range removed {
@@ -83,7 +84,56 @@ func TestPurgeNonVideoTorrents(t *testing.T) {
 	}
 
 	// A second run finds nothing more.
-	stats, err = PurgeNonVideoTorrents(nil)
+	stats, err = PurgeTorrents(PurgeOptions{NonVideo: true}, nil)
 	require.NoError(t, err)
 	require.Zero(t, stats.NoVideo)
+}
+
+func TestPurgeTorrentsBySizeAndMatch(t *testing.T) {
+	setupTestDB(t)
+	prevPause := purgePause
+	purgePause = 0
+	t.Cleanup(func() { purgePause = prevPause })
+	prevURL := config.Integration.MatchLab.URL
+	config.Integration.MatchLab.URL = "http://matchlab.test"
+	t.Cleanup(func() { config.Integration.MatchLab.URL = prevURL })
+
+	const big = 2 * PurgeMinSize
+	nfo := purgeTestFile{path: "/Movie.nfo", size: 10, sid: "*"}
+	tried := func(hash string) string {
+		_, err := db.Exec("UPDATE torrent_info SET matchlab_retry_count = 1 WHERE hash = ?", hash)
+		require.NoError(t, err)
+		return hash
+	}
+
+	removed := map[string]string{
+		"too small, has match": tried(insertPurgeTestTorrent(t, "1", "Sample", PurgeMinSize-1, []string{"tt0000001"}, false)),
+		"no match":             tried(insertPurgeTestTorrent(t, "2", "Unknown", big, []string{"*"}, false, nfo)),
+		"no match, no files":   tried(insertPurgeTestTorrent(t, "3", "Unknown", big, nil, false)),
+	}
+	kept := map[string]string{
+		"imdb match":    tried(insertPurgeTestTorrent(t, "4", "Movie", big, []string{"tt0000004"}, false)),
+		"anidb match":   tried(insertPurgeTestTorrent(t, "5", "Anime", big, nil, true)),
+		"file sid":      tried(insertPurgeTestTorrent(t, "6", "Show", big, nil, false, purgeTestFile{path: "/S01E01.mkv", size: big, sid: "tt0000006:1:1"})),
+		"file asid":     tried(insertPurgeTestTorrent(t, "7", "Anime", big, nil, false, purgeTestFile{path: "/01.mkv", size: big, sid: "*", asid: "42:1"})),
+		"not tried yet": insertPurgeTestTorrent(t, "8", "New", big, nil, false),
+		"unknown size":  insertPurgeTestTorrent(t, "9", "New", -1, nil, false),
+	}
+
+	stats, err := PurgeTorrents(PurgeOptions{TooSmall: true, NoMatch: true}, nil)
+	require.NoError(t, err)
+	require.Equal(t, PurgeStats{Checked: 9, TooSmall: 1, NoMatch: 2}, stats)
+	for name, hash := range removed {
+		require.Zero(t, torrentRowCount(t, hash), name)
+	}
+	for name, hash := range kept {
+		require.NotZero(t, torrentRowCount(t, hash), name)
+	}
+
+	// Filters that are off remove nothing.
+	small := insertPurgeTestTorrent(t, "a", "Sample", 10, []string{"tt0000010"}, false)
+	stats, err = PurgeTorrents(PurgeOptions{NoMatch: true}, nil)
+	require.NoError(t, err)
+	require.Zero(t, stats.TooSmall+stats.NoMatch)
+	require.NotZero(t, torrentRowCount(t, small))
 }
