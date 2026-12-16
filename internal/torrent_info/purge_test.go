@@ -137,3 +137,25 @@ func TestPurgeTorrentsBySizeAndMatch(t *testing.T) {
 	require.Zero(t, stats.TooSmall+stats.NoMatch)
 	require.NotZero(t, torrentRowCount(t, small))
 }
+
+func TestPurgeTorrentsNoMatchWithoutMatchLab(t *testing.T) {
+	setupTestDB(t)
+	prevPause := purgePause
+	purgePause = 0
+	t.Cleanup(func() { purgePause = prevPause })
+	prevURL := config.Integration.MatchLab.URL
+	config.Integration.MatchLab.URL = ""
+	t.Cleanup(func() { config.Integration.MatchLab.URL = prevURL })
+
+	const big = 2 * PurgeMinSize
+	noMatch := insertPurgeTestTorrent(t, "1", "Unknown", big, []string{""}, false)
+	matched := insertPurgeTestTorrent(t, "2", "Movie", big, []string{"tt0000002"}, false)
+	notTried := insertPurgeTestTorrent(t, "3", "New", big, nil, false)
+
+	stats, err := PurgeTorrents(PurgeOptions{NoMatch: true}, nil)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), stats.NoMatch)
+	require.Zero(t, torrentRowCount(t, noMatch))
+	require.NotZero(t, torrentRowCount(t, matched))
+	require.NotZero(t, torrentRowCount(t, notTried))
+}

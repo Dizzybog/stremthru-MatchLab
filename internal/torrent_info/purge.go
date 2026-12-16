@@ -110,12 +110,18 @@ func PurgeTorrents(opts PurgeOptions, onProgress func(PurgeStats)) (PurgeStats, 
 type purgeInfo struct {
 	hash string
 	size int64
-	// pending: MatchLab has not tried this torrent yet.
+	// pending: the mapper has not tried this torrent yet.
 	pending bool
 }
 
 func listInfoAfter(after string) ([]purgeInfo, error) {
-	rows, err := db.Query("SELECT hash, size, matchlab_mapped_at IS NULL AND matchlab_retry_count = 0 FROM "+TableName+
+	// MatchLab marks a tried torrent in torrent_info; the built-in IMDb mapper
+	// stores a row in imdb_torrent, with an empty tid when nothing matched.
+	pending := "matchlab_mapped_at IS NULL AND matchlab_retry_count = 0"
+	if !config.Integration.MatchLab.IsEnabled() {
+		pending = "NOT EXISTS (SELECT 1 FROM imdb_torrent it WHERE it.hash = " + TableName + ".hash)"
+	}
+	rows, err := db.Query("SELECT hash, size, "+pending+" FROM "+TableName+
 		" WHERE hash > ? ORDER BY hash LIMIT ?", after, purgeBatchSize)
 	if err != nil {
 		return nil, err
@@ -134,14 +140,14 @@ func listInfoAfter(after string) ([]purgeInfo, error) {
 
 // infoPurgeHashes splits the batch into the torrents that are too small and
 // those without a match. A torrent of unknown size is never too small. A
-// torrent MatchLab has not tried yet has no match only because it waits in
+// torrent the mapper has not tried yet has no match only because it waits in
 // the queue, so it is kept.
 func infoPurgeHashes(batch []purgeInfo, opts PurgeOptions) (small, unmatched []string, err error) {
 	var rest []string
 	for _, info := range batch {
 		if opts.TooSmall && info.size > 0 && info.size < PurgeMinSize {
 			small = append(small, info.hash)
-		} else if opts.NoMatch && !(info.pending && config.Integration.MatchLab.IsEnabled()) {
+		} else if opts.NoMatch && !info.pending {
 			rest = append(rest, info.hash)
 		}
 	}
