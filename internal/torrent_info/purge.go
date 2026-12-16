@@ -1,6 +1,7 @@
 package torrent_info
 
 import (
+	"fmt"
 	"slices"
 	"time"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/MunifTanjim/stremthru/internal/config"
 	"github.com/MunifTanjim/stremthru/internal/db"
 	ts "github.com/MunifTanjim/stremthru/internal/torrent_stream"
+	"github.com/MunifTanjim/stremthru/internal/util"
 )
 
 // PurgeOptions selects which torrents a purge removes.
@@ -23,6 +25,7 @@ type PurgeOptions struct {
 // PurgeStats counts the torrents a purge looked at and removed.
 type PurgeStats struct {
 	Checked  int64 `json:"checked"`
+	Skipped  int64 `json:"skipped"`
 	NoVideo  int64 `json:"no_video"`
 	TooSmall int64 `json:"too_small"`
 	NoMatch  int64 `json:"no_match"`
@@ -37,6 +40,14 @@ const purgeBatchSize = 500
 // for long and live traffic keeps its share.
 var purgePause = 200 * time.Millisecond
 
+const purgeCheckTable = "torrent_purge_check"
+
+// fingerprint names the filters of the torrent_info scan; a mark made under
+// other filters does not count.
+func (opts PurgeOptions) fingerprint() string {
+	return fmt.Sprintf("too_small=%t,no_match=%t", opts.TooSmall, opts.NoMatch)
+}
+
 // PurgeTorrents removes the torrents opts selects from torrent_stream,
 // torrent_info, imdb_torrent and anidb_torrent.
 //
@@ -45,13 +56,32 @@ var purgePause = 200 * time.Millisecond
 // size. TooSmall and NoMatch work through torrent_info. Each batch of
 // purgeBatchSize hashes is removed in one short transaction. onProgress, if
 // set, receives the running totals.
-func PurgeTorrents(opts PurgeOptions, onProgress func(PurgeStats)) (PurgeStats, error) {
+//
+// A torrent kept for a lasting reason (it has a video, a known size, a
+// match) is marked in torrent_purge_check. With skipCheckedWithin > 0, a
+// torrent marked that recently under the same filters is skipped, so a daily
+// run checks only new torrents and those due for a recheck. Torrents kept
+// for a passing reason (part of a pack, unknown size, not tried by the
+// mapper yet) are not marked and are checked again on the next run.
+func PurgeTorrents(opts PurgeOptions, skipCheckedWithin time.Duration, onProgress func(PurgeStats)) (PurgeStats, error) {
 	var stats PurgeStats
+	worked := false
 	progress := func() {
 		if onProgress != nil {
 			onProgress(stats)
 		}
-		time.Sleep(purgePause)
+		if worked {
+			time.Sleep(purgePause)
+			worked = false
+		}
+	}
+	var since time.Time
+	if skipCheckedWithin > 0 {
+		since = time.Now().Add(-skipCheckedWithin)
+		// Marks of torrents removed elsewhere would otherwise stay forever.
+		if _, err := db.Exec("DELETE FROM "+purgeCheckTable+" WHERE checked_at < ?", db.Timestamp{Time: since.Add(-skipCheckedWithin)}); err != nil {
+			return stats, err
+		}
 	}
 	// Both scans advance one batch per round, so every filter makes progress
 	// from the start instead of the info filters waiting for all of
@@ -67,14 +97,24 @@ func PurgeTorrents(opts PurgeOptions, onProgress func(PurgeStats)) (PurgeStats, 
 			streamDone = len(hashes) < purgeBatchSize
 			if len(hashes) > 0 {
 				streamAfter = hashes[len(hashes)-1]
+				hashes, err = skipChecked(hashes, "stream", "", since, &stats)
+				if err != nil {
+					return stats, err
+				}
+			}
+			if len(hashes) > 0 {
+				worked = true
 				stats.Checked += int64(len(hashes))
-				remove, err := noVideoHashes(hashes)
+				remove, withVideo, err := noVideoHashes(hashes)
 				if err != nil {
 					return stats, err
 				}
 				removed, err := deleteTorrents(remove)
 				stats.NoVideo += removed
 				if err != nil {
+					return stats, err
+				}
+				if err := markChecked(withVideo, "stream", ""); err != nil {
 					return stats, err
 				}
 			}
@@ -87,8 +127,20 @@ func PurgeTorrents(opts PurgeOptions, onProgress func(PurgeStats)) (PurgeStats, 
 			infoDone = len(batch) < purgeBatchSize
 			if len(batch) > 0 {
 				infoAfter = batch[len(batch)-1].hash
+				hashes := make([]string, len(batch))
+				for i, info := range batch {
+					hashes[i] = info.hash
+				}
+				todo, err := skipChecked(hashes, "info", opts.fingerprint(), since, &stats)
+				if err != nil {
+					return stats, err
+				}
+				batch = slices.DeleteFunc(batch, func(info purgeInfo) bool { return !slices.Contains(todo, info.hash) })
+			}
+			if len(batch) > 0 {
+				worked = true
 				stats.Checked += int64(len(batch))
-				small, unmatched, err := infoPurgeHashes(batch, opts)
+				small, unmatched, kept, err := infoPurgeHashes(batch, opts)
 				if err != nil {
 					return stats, err
 				}
@@ -100,6 +152,9 @@ func PurgeTorrents(opts PurgeOptions, onProgress func(PurgeStats)) (PurgeStats, 
 				removed, err = deleteTorrents(unmatched)
 				stats.NoMatch += removed
 				if err != nil {
+					return stats, err
+				}
+				if err := markChecked(kept, "info", opts.fingerprint()); err != nil {
 					return stats, err
 				}
 			}
@@ -140,21 +195,30 @@ func listInfoAfter(after string) ([]purgeInfo, error) {
 	return batch, rows.Err()
 }
 
-// infoPurgeHashes splits the batch into the torrents that are too small and
-// those without a match. A torrent of unknown size is never too small. A
-// torrent the mapper has not tried yet has no match only because it waits in
-// the queue, so it is kept.
-func infoPurgeHashes(batch []purgeInfo, opts PurgeOptions) (small, unmatched []string, err error) {
+// infoPurgeHashes splits the batch into the torrents that are too small,
+// those without a match, and those kept for a lasting reason. A torrent of
+// unknown size is never too small. A torrent the mapper has not tried yet
+// has no match only because it waits in the queue, so it is kept, but not
+// for a lasting reason.
+func infoPurgeHashes(batch []purgeInfo, opts PurgeOptions) (small, unmatched, kept []string, err error) {
 	var rest []string
+	// sizeKnown: the size filter is off, or kept the torrent for its size.
+	sizeKnown := map[string]bool{}
 	for _, info := range batch {
-		if opts.TooSmall && info.size > 0 && info.size < PurgeMinSize {
+		sizeKnown[info.hash] = !opts.TooSmall || info.size > 0
+		switch {
+		case opts.TooSmall && info.size > 0 && info.size < PurgeMinSize:
 			small = append(small, info.hash)
-		} else if opts.NoMatch && !info.pending {
+		case !opts.NoMatch:
+			if sizeKnown[info.hash] {
+				kept = append(kept, info.hash)
+			}
+		case !info.pending:
 			rest = append(rest, info.hash)
 		}
 	}
 	if len(rest) == 0 {
-		return small, nil, nil
+		return small, nil, kept, nil
 	}
 	cond, args := db.InStringValues(rest)
 	query := "SELECT hash FROM imdb_torrent WHERE hash " + cond + " AND tid NOT IN ('', '*')" +
@@ -162,14 +226,47 @@ func infoPurgeHashes(batch []purgeInfo, opts PurgeOptions) (small, unmatched []s
 		" UNION SELECT h FROM " + ts.TableName + " WHERE h " + cond + " AND (sid NOT IN ('', '*') OR asid != '')"
 	matched, err := listHashes(query, slices.Concat(args, args, args)...)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for _, hash := range rest {
 		if !slices.Contains(matched, hash) {
 			unmatched = append(unmatched, hash)
+		} else if sizeKnown[hash] {
+			kept = append(kept, hash)
 		}
 	}
-	return small, unmatched, nil
+	return small, unmatched, kept, nil
+}
+
+// skipChecked returns the hashes not marked for scan under opts since the
+// given time, and counts the rest as skipped. A zero since skips nothing.
+func skipChecked(hashes []string, scan, opts string, since time.Time, stats *PurgeStats) ([]string, error) {
+	if since.IsZero() || len(hashes) == 0 {
+		return hashes, nil
+	}
+	cond, args := db.InStringValues(hashes)
+	marked, err := listHashes("SELECT hash FROM "+purgeCheckTable+" WHERE scan = ? AND opts = ? AND checked_at >= ? AND hash "+cond,
+		append([]any{scan, opts, db.Timestamp{Time: since}}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	stats.Skipped += int64(len(marked))
+	return slices.DeleteFunc(hashes, func(hash string) bool { return slices.Contains(marked, hash) }), nil
+}
+
+func markChecked(hashes []string, scan, opts string) error {
+	if len(hashes) == 0 {
+		return nil
+	}
+	now := db.Timestamp{Time: time.Now()}
+	args := make([]any, 0, 4*len(hashes))
+	for _, hash := range hashes {
+		args = append(args, hash, scan, opts, now)
+	}
+	_, err := db.Exec("INSERT INTO "+purgeCheckTable+" (hash, scan, opts, checked_at) VALUES "+
+		util.RepeatJoin("(?,?,?,?)", len(hashes), ",")+
+		" ON CONFLICT (hash, scan) DO UPDATE SET opts = EXCLUDED.opts, checked_at = EXCLUDED.checked_at", args...)
+	return err
 }
 
 func listHashesAfter(query, after string) ([]string, error) {
@@ -194,14 +291,14 @@ func listHashes(query string, args ...any) ([]string, error) {
 }
 
 // noVideoHashes returns the hashes, of those given, that have files in
-// torrent_stream and no video among them. A torrent whose known files are
+// torrent_stream and no video among them, and those with a video. A torrent whose known files are
 // less than 90% of its size is kept: DHT and indexers often store only some
 // files of a torrent, and the rest may hold a video.
-func noVideoHashes(hashes []string) ([]string, error) {
+func noVideoHashes(hashes []string) (remove, withVideo []string, err error) {
 	cond, args := db.InStringValues(hashes)
 	rows, err := db.Query("SELECT h, p, s FROM "+ts.TableName+" WHERE h "+cond, args...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	hasVideo := map[string]bool{}
 	knownSize := map[string]int64{}
@@ -210,29 +307,31 @@ func noVideoHashes(hashes []string) ([]string, error) {
 		var size int64
 		if err := rows.Scan(&hash, &path, &size); err != nil {
 			rows.Close()
-			return nil, err
+			return nil, nil, err
 		}
 		hasVideo[hash] = hasVideo[hash] || core.HasVideoExtension(path)
 		knownSize[hash] += max(size, 0)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	candidates := []string{}
 	for _, hash := range hashes {
 		if video, known := hasVideo[hash]; known && !video {
 			candidates = append(candidates, hash)
+		} else if video {
+			withVideo = append(withVideo, hash)
 		}
 	}
 	if len(candidates) == 0 {
-		return candidates, nil
+		return nil, withVideo, nil
 	}
 	cond, args = db.InStringValues(candidates)
 	rows, err = db.Query("SELECT hash, size FROM "+TableName+" WHERE hash "+cond, args...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	partial := map[string]struct{}{}
@@ -240,22 +339,22 @@ func noVideoHashes(hashes []string) ([]string, error) {
 		var hash string
 		var size int64
 		if err := rows.Scan(&hash, &size); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if size > 0 && knownSize[hash] < size/10*9 {
 			partial[hash] = struct{}{}
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	remove := candidates[:0]
+	remove = candidates[:0]
 	for _, hash := range candidates {
 		if _, ok := partial[hash]; !ok {
 			remove = append(remove, hash)
 		}
 	}
-	return remove, nil
+	return remove, withVideo, nil
 }
 
 // deleteTorrents removes the torrents from all four tables in one
@@ -291,7 +390,7 @@ func deleteTorrents(hashes []string) (int64, error) {
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		for _, table := range []string{TableName, "imdb_torrent", "anidb_torrent"} {
+		for _, table := range []string{TableName, "imdb_torrent", "anidb_torrent", purgeCheckTable} {
 			if _, err := tx.Exec("DELETE FROM "+table+" WHERE hash "+cond, args...); err != nil {
 				return err
 			}

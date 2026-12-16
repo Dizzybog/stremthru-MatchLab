@@ -18,6 +18,10 @@ const torrentPurgeJobName = "purge-non-video"
 const torrentPurgeJobTTL = 7 * 24 * time.Hour
 const torrentPurgeDailyInterval = 24 * time.Hour
 
+// torrentPurgeRecheckAfter is how long a daily run skips a torrent an
+// earlier run kept for a lasting reason. Manual runs check every torrent.
+const torrentPurgeRecheckAfter = 30 * 24 * time.Hour
+
 var ErrTorrentPurgeInProgress = errors.New("a torrent purge is already running")
 var ErrTorrentPurgeNothingSelected = errors.New("no purge filter is selected")
 var torrentPurgeLog = logger.Scoped("worker/purge-torrents")
@@ -198,7 +202,11 @@ func runTorrentPurge(id string, data torrentPurgeData, lock db.AdvisoryLock) {
 		}
 	})
 
-	stats, cleanErr := torrentPurgeExecute(data.Options, func(progress torrent_info.PurgeStats) {
+	var skipCheckedWithin time.Duration
+	if data.Trigger == "daily" {
+		skipCheckedWithin = torrentPurgeRecheckAfter
+	}
+	stats, cleanErr := torrentPurgeExecute(data.Options, skipCheckedWithin, func(progress torrent_info.PurgeStats) {
 		mu.Lock()
 		data.PurgeStats = progress
 		mu.Unlock()

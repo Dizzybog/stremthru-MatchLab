@@ -21,6 +21,7 @@ export type TorrentPurgeStatus = {
   no_match: number;
   no_video: number;
   options: TorrentPurgeOptions;
+  skipped: number;
   status: "done" | "failed" | "idle" | "interrupted" | "started";
   too_small: number;
   trigger?: "daily" | "manual";

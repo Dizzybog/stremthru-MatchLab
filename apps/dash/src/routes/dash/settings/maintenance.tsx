@@ -274,7 +274,9 @@ function TorrentPurgeSection() {
       <p className="text-muted-foreground text-sm">
         Removes the torrents the selected filters match from torrent_info,
         torrent_stream, imdb_torrent and anidb_torrent. It runs in the
-        background in small batches. The daily run uses the same filters.
+        background in small batches. The daily run uses the same filters, and
+        skips torrents an earlier run kept in the last 30 days; a manual run
+        checks every torrent.
       </p>
 
       {data && data.status !== "idle" && (
@@ -282,8 +284,14 @@ function TorrentPurgeSection() {
           {data.trigger === "daily" ? "Daily run" : "Manual run"}
           {data.updated_at &&
             `, ${DateTime.fromISO(data.updated_at).toLocaleString(DateTime.DATETIME_MED)}`}
-          : checked <strong>{data.checked}</strong>, removed{" "}
-          <strong>{data.no_video}</strong> without video,{" "}
+          : checked <strong>{data.checked}</strong>
+          {data.skipped > 0 && (
+            <>
+              {" "}
+              (skipped <strong>{data.skipped}</strong> checked recently)
+            </>
+          )}
+          , removed <strong>{data.no_video}</strong> without video,{" "}
           <strong>{data.too_small}</strong> under 15 MB and{" "}
           <strong>{data.no_match}</strong> without a match.
           {data.error && (
