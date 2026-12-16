@@ -541,12 +541,35 @@ func matchlabMappingNeedsRetry(m matchLabMapping) bool {
 }
 
 func saveMatchLabMapping(t torrent_info.TorrentInfo, m matchLabMapping, fileRevision int64) error {
+	return db.RetryOnBusy(func() error { return saveMatchLabMappingOnce(t, m, fileRevision) })
+}
+
+func saveMatchLabMappingOnce(t torrent_info.TorrentInfo, m matchLabMapping, fileRevision int64) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 
+	// torrent_stream before torrent_info, in path order: the lock order of
+	// torrent_stream.Record, so the two cannot deadlock. A stale mapping
+	// rolls these updates back below.
+	files := slices.Clone(m.Files)
+	slices.SortFunc(files, func(a, b matchLabFileResult) int { return strings.Compare(a.Path, b.Path) })
+	for _, f := range files {
+		sid, asid := f.Match.SingleSID(), f.Match.SingleASID()
+		if sid == "" {
+			sid = "*" // StremThru's explicit unmatched file sentinel
+		}
+		// MatchLab is authoritative in this mode. Retaining stale local
+		// SID/ASID values would leak obsolete identities into search results.
+		if _, err = tx.Exec(
+			"UPDATE torrent_stream SET sid = ?, asid = ?, uat = "+db.CurrentTimestamp+
+				" WHERE h = ? AND p = ?", sid, asid, t.Hash, f.Path,
+		); err != nil {
+			return err
+		}
+	}
 	seasons := intsCSV(m.Seasons)
 	episodes := intsCSV(m.Episodes)
 	mappedAt := db.CurrentTimestamp
@@ -598,20 +621,6 @@ func saveMatchLabMapping(t torrent_info.TorrentInfo, m matchLabMapping, fileRevi
 		}
 	}
 
-	for _, f := range m.Files {
-		sid, asid := f.Match.SingleSID(), f.Match.SingleASID()
-		if sid == "" {
-			sid = "*" // StremThru's explicit unmatched file sentinel
-		}
-		// MatchLab is authoritative in this mode. Retaining stale local
-		// SID/ASID values would leak obsolete identities into search results.
-		if _, err = tx.Exec(
-			"UPDATE torrent_stream SET sid = ?, asid = ?, uat = "+db.CurrentTimestamp+
-				" WHERE h = ? AND p = ?", sid, asid, t.Hash, f.Path,
-		); err != nil {
-			return err
-		}
-	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
