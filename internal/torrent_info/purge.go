@@ -53,56 +53,58 @@ func PurgeTorrents(opts PurgeOptions, onProgress func(PurgeStats)) (PurgeStats, 
 		}
 		time.Sleep(purgePause)
 	}
-	if opts.NonVideo {
-		for after := ""; ; {
-			hashes, err := listHashesAfter("SELECT DISTINCT h FROM "+ts.TableName+" WHERE h > ? ORDER BY h LIMIT ?", after)
-			if err != nil || len(hashes) == 0 {
+	// Both scans advance one batch per round, so every filter makes progress
+	// from the start instead of the info filters waiting for all of
+	// torrent_stream.
+	streamDone, infoDone := !opts.NonVideo, !(opts.TooSmall || opts.NoMatch)
+	streamAfter, infoAfter := "", ""
+	for !streamDone || !infoDone {
+		if !streamDone {
+			hashes, err := listHashesAfter("SELECT DISTINCT h FROM "+ts.TableName+" WHERE h > ? ORDER BY h LIMIT ?", streamAfter)
+			if err != nil {
+				return stats, err
+			}
+			streamDone = len(hashes) < purgeBatchSize
+			if len(hashes) > 0 {
+				streamAfter = hashes[len(hashes)-1]
+				stats.Checked += int64(len(hashes))
+				remove, err := noVideoHashes(hashes)
 				if err != nil {
 					return stats, err
 				}
-				break
-			}
-			after = hashes[len(hashes)-1]
-			stats.Checked += int64(len(hashes))
-			remove, err := noVideoHashes(hashes)
-			if err != nil {
-				return stats, err
-			}
-			removed, err := deleteTorrents(remove)
-			stats.NoVideo += removed
-			if err != nil {
-				return stats, err
-			}
-			progress()
-		}
-	}
-	if opts.TooSmall || opts.NoMatch {
-		for after := ""; ; {
-			batch, err := listInfoAfter(after)
-			if err != nil || len(batch) == 0 {
+				removed, err := deleteTorrents(remove)
+				stats.NoVideo += removed
 				if err != nil {
 					return stats, err
 				}
-				break
 			}
-			after = batch[len(batch)-1].hash
-			stats.Checked += int64(len(batch))
-			small, unmatched, err := infoPurgeHashes(batch, opts)
-			if err != nil {
-				return stats, err
-			}
-			removed, err := deleteTorrents(small)
-			stats.TooSmall += removed
-			if err != nil {
-				return stats, err
-			}
-			removed, err = deleteTorrents(unmatched)
-			stats.NoMatch += removed
-			if err != nil {
-				return stats, err
-			}
-			progress()
 		}
+		if !infoDone {
+			batch, err := listInfoAfter(infoAfter)
+			if err != nil {
+				return stats, err
+			}
+			infoDone = len(batch) < purgeBatchSize
+			if len(batch) > 0 {
+				infoAfter = batch[len(batch)-1].hash
+				stats.Checked += int64(len(batch))
+				small, unmatched, err := infoPurgeHashes(batch, opts)
+				if err != nil {
+					return stats, err
+				}
+				removed, err := deleteTorrents(small)
+				stats.TooSmall += removed
+				if err != nil {
+					return stats, err
+				}
+				removed, err = deleteTorrents(unmatched)
+				stats.NoMatch += removed
+				if err != nil {
+					return stats, err
+				}
+			}
+		}
+		progress()
 	}
 	return stats, nil
 }
