@@ -7,6 +7,17 @@ export type MaintenanceStatus = {
   is_active: boolean;
 };
 
+export type NonVideoPurgeStatus = {
+  checked: number;
+  daily: boolean;
+  error?: string;
+  id?: string;
+  no_video: number;
+  status: "done" | "failed" | "idle" | "interrupted" | "started";
+  trigger?: "daily" | "manual";
+  updated_at?: string;
+};
+
 export function useMaintenanceMutation() {
   const queryClient = useQueryClient();
 
@@ -33,6 +44,52 @@ export function useMaintenanceStatus() {
     queryKey: ["/maintenance"],
     refetchInterval: 10_000,
     staleTime: 10_000,
+  });
+}
+
+export function useNonVideoPurgeMutation() {
+  const queryClient = useQueryClient();
+  const onSuccess = async () => {
+    await queryClient.invalidateQueries({
+      queryKey: ["/maintenance/purge-non-video"],
+    });
+  };
+
+  const start = useMutation({
+    mutationFn: async () => {
+      const { data } = await api<NonVideoPurgeStatus>(
+        "POST /maintenance/purge-non-video",
+      );
+      return data;
+    },
+    onSuccess,
+  });
+
+  const setDaily = useMutation({
+    mutationFn: async (daily: boolean) => {
+      const { data } = await api<NonVideoPurgeStatus>(
+        "PATCH /maintenance/purge-non-video",
+        { body: { daily } },
+      );
+      return data;
+    },
+    onSuccess,
+  });
+
+  return { setDaily, start };
+}
+
+export function useNonVideoPurgeStatus() {
+  return useQuery({
+    queryFn: async () => {
+      const { data } = await api<NonVideoPurgeStatus>(
+        "/maintenance/purge-non-video",
+      );
+      return data;
+    },
+    queryKey: ["/maintenance/purge-non-video"],
+    refetchInterval: (query) =>
+      query.state.data?.status === "started" ? 2000 : false,
   });
 }
 

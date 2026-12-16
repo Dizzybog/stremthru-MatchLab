@@ -1104,3 +1104,12 @@ func GetStats() (*Stats, error) {
 	}
 	return &stats, nil
 }
+
+// ForgetRecords drops files from the in-memory write cache, so the next
+// Record of them writes to the database: after the rows were deleted, the
+// cache would otherwise keep a returning torrent out.
+func ForgetRecords(items []InsertData) {
+	for _, item := range items {
+		prevRecordCache.Remove(prevRecordCacheKey(item.Hash + ":" + item.Path))
+	}
+}
