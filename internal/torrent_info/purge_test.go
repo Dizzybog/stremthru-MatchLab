@@ -3,6 +3,7 @@ package torrent_info
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MunifTanjim/stremthru/internal/config"
 	"github.com/MunifTanjim/stremthru/internal/db"
@@ -73,7 +74,7 @@ func TestPurgeTorrents(t *testing.T) {
 		"no files, has match": insertPurgeTestTorrent(t, "8", "Movie", 1000, []string{"tt0000004"}, false),
 	}
 
-	stats, err := PurgeTorrents(PurgeOptions{NonVideo: true}, nil)
+	stats, err := PurgeTorrents(PurgeOptions{NonVideo: true}, 0, nil)
 	require.NoError(t, err)
 	require.Equal(t, int64(3), stats.NoVideo)
 	for name, hash := range removed {
@@ -84,7 +85,7 @@ func TestPurgeTorrents(t *testing.T) {
 	}
 
 	// A second run finds nothing more.
-	stats, err = PurgeTorrents(PurgeOptions{NonVideo: true}, nil)
+	stats, err = PurgeTorrents(PurgeOptions{NonVideo: true}, 0, nil)
 	require.NoError(t, err)
 	require.Zero(t, stats.NoVideo)
 }
@@ -120,7 +121,7 @@ func TestPurgeTorrentsBySizeAndMatch(t *testing.T) {
 		"unknown size":  insertPurgeTestTorrent(t, "9", "New", -1, nil, false),
 	}
 
-	stats, err := PurgeTorrents(PurgeOptions{TooSmall: true, NoMatch: true}, nil)
+	stats, err := PurgeTorrents(PurgeOptions{TooSmall: true, NoMatch: true}, 0, nil)
 	require.NoError(t, err)
 	require.Equal(t, PurgeStats{Checked: 9, TooSmall: 1, NoMatch: 2}, stats)
 	for name, hash := range removed {
@@ -132,8 +133,88 @@ func TestPurgeTorrentsBySizeAndMatch(t *testing.T) {
 
 	// Filters that are off remove nothing.
 	small := insertPurgeTestTorrent(t, "a", "Sample", 10, []string{"tt0000010"}, false)
-	stats, err = PurgeTorrents(PurgeOptions{NoMatch: true}, nil)
+	stats, err = PurgeTorrents(PurgeOptions{NoMatch: true}, 0, nil)
 	require.NoError(t, err)
 	require.Zero(t, stats.TooSmall+stats.NoMatch)
 	require.NotZero(t, torrentRowCount(t, small))
+}
+
+func TestPurgeTorrentsNoMatchWithoutMatchLab(t *testing.T) {
+	setupTestDB(t)
+	prevPause := purgePause
+	purgePause = 0
+	t.Cleanup(func() { purgePause = prevPause })
+	prevURL := config.Integration.MatchLab.URL
+	config.Integration.MatchLab.URL = ""
+	t.Cleanup(func() { config.Integration.MatchLab.URL = prevURL })
+
+	const big = 2 * PurgeMinSize
+	noMatch := insertPurgeTestTorrent(t, "1", "Unknown", big, []string{""}, false)
+	matched := insertPurgeTestTorrent(t, "2", "Movie", big, []string{"tt0000002"}, false)
+	notTried := insertPurgeTestTorrent(t, "3", "New", big, nil, false)
+
+	stats, err := PurgeTorrents(PurgeOptions{NoMatch: true}, 0, nil)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), stats.NoMatch)
+	require.Zero(t, torrentRowCount(t, noMatch))
+	require.NotZero(t, torrentRowCount(t, matched))
+	require.NotZero(t, torrentRowCount(t, notTried))
+}
+
+func TestPurgeTorrentsSkipsRecentlyChecked(t *testing.T) {
+	setupTestDB(t)
+	prevPause := purgePause
+	purgePause = 0
+	t.Cleanup(func() { purgePause = prevPause })
+	prevURL := config.Integration.MatchLab.URL
+	config.Integration.MatchLab.URL = "http://matchlab.test"
+	t.Cleanup(func() { config.Integration.MatchLab.URL = prevURL })
+
+	const big = 2 * PurgeMinSize
+	const window = 30 * 24 * time.Hour
+	video := purgeTestFile{path: "/Movie.mkv", size: big, sid: "tt0000001"}
+	matched := insertPurgeTestTorrent(t, "1", "Movie", big, []string{"tt0000001"}, false, video)
+	pending := insertPurgeTestTorrent(t, "2", "New", big, nil, false)
+	_, err := db.Exec("UPDATE torrent_info SET matchlab_retry_count = 1 WHERE hash = ?", matched)
+	require.NoError(t, err)
+	all := PurgeOptions{NonVideo: true, TooSmall: true, NoMatch: true}
+
+	stats, err := PurgeTorrents(all, window, nil)
+	require.NoError(t, err)
+	require.Equal(t, PurgeStats{Checked: 3}, stats) // matched in both scans, pending in one
+
+	// The matched torrent is skipped in both scans; the pending one, kept only
+	// until the mapper tries it, is checked again.
+	stats, err = PurgeTorrents(all, window, nil)
+	require.NoError(t, err)
+	require.Equal(t, PurgeStats{Checked: 1, Skipped: 2}, stats)
+
+	// Other filters do not reuse the torrent_info marks.
+	stats, err = PurgeTorrents(PurgeOptions{NonVideo: true, TooSmall: true}, window, nil)
+	require.NoError(t, err)
+	require.Equal(t, PurgeStats{Checked: 2, Skipped: 1}, stats)
+
+	// A manual run checks everything.
+	stats, err = PurgeTorrents(all, 0, nil)
+	require.NoError(t, err)
+	require.Equal(t, PurgeStats{Checked: 3}, stats)
+
+	// Once the mapper finds no match, the pending torrent goes, with its marks.
+	_, err = db.Exec("UPDATE torrent_info SET matchlab_retry_count = 1 WHERE hash = ?", pending)
+	require.NoError(t, err)
+	_, err = db.Exec("INSERT INTO torrent_purge_check (hash, scan, opts, checked_at) VALUES (?, 'stream', '', ?)", pending, db.Timestamp{Time: time.Now()})
+	require.NoError(t, err)
+	stats, err = PurgeTorrents(all, window, nil)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), stats.NoMatch)
+	var marks int
+	require.NoError(t, db.QueryRow("SELECT COUNT(*) FROM torrent_purge_check WHERE hash = ?", pending).Scan(&marks))
+	require.Zero(t, marks)
+
+	// Old marks are pruned.
+	_, err = db.Exec("UPDATE torrent_purge_check SET checked_at = ?", db.Timestamp{Time: time.Now().Add(-3 * window)})
+	require.NoError(t, err)
+	stats, err = PurgeTorrents(all, window, nil)
+	require.NoError(t, err)
+	require.Zero(t, stats.Skipped)
 }
