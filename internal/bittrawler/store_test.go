@@ -23,7 +23,8 @@ CREATE TABLE torrents (id INTEGER PRIMARY KEY, info_hash BLOB NOT NULL, name TEX
 INSERT INTO torrents (info_hash,name,size,created_at,category,files_count,primary_file,seeders,leechers) VALUES
  (x'0102030405060708090a0b0c0d0e0f1011121314','Movie.2024.1080p',100,1,2040,1,'Movie.2024.1080p.mkv',5,1),
  (x'0202030405060708090a0b0c0d0e0f1011121314','Some.Album',100,2,3000,10,'01.flac',0,0),
- (x'0302030405060708090a0b0c0d0e0f1011121314','Show.S01',900,3,5040,NULL,NULL,2,0);`); err != nil {
+ (x'0302030405060708090a0b0c0d0e0f1011121314','Show.S01',900,3,5040,NULL,NULL,2,0),
+ (x'0402030405060708090a0b0c0d0e0f1011121314','Anime - 10',300,4,8000,1,'Anime - 10.mkv',1,0);`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -43,7 +44,7 @@ INSERT INTO torrents (info_hash,name,size,created_at,category,files_count,primar
 	}
 	// The audio row is skipped; NULL files_count reads as unknown.
 	got, err = GetTorrents(r, got[0].Id, 10)
-	if err != nil || len(got) != 1 || got[0].Title != "Show.S01" || got[0].FilesCount != -1 || got[0].PrimaryFile != "" {
+	if err != nil || len(got) != 2 || got[1].Category != 8000 || got[0].Title != "Show.S01" || got[0].FilesCount != -1 || got[0].PrimaryFile != "" {
 		t.Fatalf("second page = %+v %v", got, err)
 	}
 	if _, err := r.Exec("DELETE FROM torrents"); err == nil {

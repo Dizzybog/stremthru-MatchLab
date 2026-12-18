@@ -44,14 +44,17 @@ func OpenShard(path string) (*sql.DB, error) {
 	return sql.Open("sqlite3", "file:"+(&url.URL{Path: path}).EscapedPath()+"?mode=ro&_busy_timeout=10000")
 }
 
-// Movies (2000-2999) and TV (5000-5999), BitTrawler's Newznab categories.
+// Movies (2000-2999), TV (5000-5999) and Other (8000-8999), BitTrawler's Newznab
+// categories. Other catches anime the classifier could not place; the worker
+// keeps only rows whose primary file is a video.
 var query_get_torrents = `
 SELECT id, info_hash, name, size, category,
        coalesce(files_count, -1), coalesce(primary_file, ''),
        seeders, leechers
 FROM torrents
 WHERE id > ?
-  AND ((category >= 2000 AND category < 3000) OR (category >= 5000 AND category < 6000))
+  AND ((category >= 2000 AND category < 3000) OR (category >= 5000 AND category < 6000)
+       OR (category >= 8000 AND category < 9000))
 ORDER BY id
 LIMIT ?
 `

@@ -6,7 +6,7 @@
 
 - The worker checks `GET /version` on BitTrawler and stops if its store schema is not the one it was written for (`1`).
 - It reads the monthly shard files (`torrents-YYYY-MM.db`) straight from BitTrawler's data directory, read-only. BitTrawler stays the only writer.
-- Only Movies (2000–2999) and TV (5000–5999) whose primary file is a video (or `.vob`/`.iso`) are imported.
+- Movies (2000–2999), TV (5000–5999) and Other (8000–8999) whose primary file is a video (or `.vob`/`.iso`) are imported. Other catches anime and releases BitTrawler could not place; MatchLab identifies them.
 - Progress is a last-seen row id per shard, so each run only reads new rows. Reset it from the dashboard's Workers page to import everything again.
 
 BitTrawler keeps only the primary file of a torrent, not the full file list. For a single-file torrent that file is imported with its index and size; for a multi-file torrent only its name is known, and the full file list is filled in later, for example from a debrid store.
