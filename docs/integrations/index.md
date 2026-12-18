@@ -7,6 +7,7 @@ StremThru integrates with several external services for content metadata, list m
 | Integration                | Used By                       | Auth Required         |
 | -------------------------- | ----------------------------- | --------------------- |
 | [AniList](./anilist)       | List addon                    | No                    |
+| [BitTrawler](./bittrawler) | Torrent ingestion (local DHT) | No (self-hosted)      |
 | [GitHub](./github)         | Various                       | Personal Access Token |
 | [Letterboxd](./letterboxd) | List addon                    | No                    |
 | [MatchLab](./matchlab)     | Torrent parsing and matching  | No (self-hosted)      |
