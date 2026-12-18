@@ -57,9 +57,9 @@ const purgeFilters: {
   {
     danger: true,
     description:
-      "Torrents without an IMDb or anime match, in imdb_torrent, anidb_torrent or on any file in torrent_stream. Torrents whose title gives a quality, resolution, season, episode or year are kept, as are torrents MatchLab, or the built-in IMDb mapper without MatchLab, has not tried yet.",
+      "Torrents with no IMDb or anime match (in imdb_torrent, anidb_torrent or on any file in torrent_stream) whose title gives no quality, season or episode. Torrents whose title has not been parsed yet, and torrents MatchLab, or the built-in IMDb mapper without MatchLab, has not tried yet, are kept.",
     key: "no_match",
-    label: "No IMDb or anime match",
+    label: "No match and no quality, season or episode",
   },
 ];
 

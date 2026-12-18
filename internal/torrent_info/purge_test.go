@@ -179,23 +179,20 @@ func TestPurgeTorrentsNoMatchKeepsReleaseInfo(t *testing.T) {
 	}
 
 	removed := map[string]string{
-		"no release info":  unmatched("1", ""),
-		"implausible year": unmatched("2", ", year = ?", 1234),
-		"future year":      unmatched("3", ", year = ?", time.Now().Year()+5),
+		"no release info": unmatched("1", ""),
+		"resolution only": unmatched("2", ", resolution = '1080p'"),
+		"year only":       unmatched("3", ", year = ?", 2019),
 	}
 	kept := map[string]string{
 		"quality":    unmatched("4", ", quality = 'WEB-DL'"),
-		"resolution": unmatched("5", ", resolution = '1080p'"),
-		"season":     unmatched("6", ", seasons = '1'"),
-		"episode":    unmatched("7", ", episodes = '3,4'"),
-		"year":       unmatched("8", ", year = ?", 2019),
-		"next year":  unmatched("9", ", year = ?", time.Now().Year()+1),
-		"not parsed": unmatched("a", ", parsed_at = NULL"),
+		"season":     unmatched("5", ", seasons = '1'"),
+		"episode":    unmatched("6", ", episodes = '3,4'"),
+		"not parsed": unmatched("7", ", parsed_at = NULL"),
 	}
 
 	stats, err := PurgeTorrents(PurgeOptions{NoMatch: true}, 30*24*time.Hour, nil)
 	require.NoError(t, err)
-	require.Equal(t, PurgeStats{Checked: 10, NoMatch: 3}, stats)
+	require.Equal(t, PurgeStats{Checked: 7, NoMatch: 3}, stats)
 	for name, hash := range removed {
 		require.Zero(t, torrentRowCount(t, hash), name)
 	}
@@ -206,7 +203,7 @@ func TestPurgeTorrentsNoMatchKeepsReleaseInfo(t *testing.T) {
 	// Release info is a lasting reason; a torrent not parsed yet is checked again.
 	stats, err = PurgeTorrents(PurgeOptions{NoMatch: true}, 30*24*time.Hour, nil)
 	require.NoError(t, err)
-	require.Equal(t, PurgeStats{Checked: 1, Skipped: 6}, stats)
+	require.Equal(t, PurgeStats{Checked: 1, Skipped: 3}, stats)
 }
 
 func TestPurgeTorrentsSkipsRecentlyChecked(t *testing.T) {

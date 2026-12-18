@@ -19,8 +19,8 @@ type PurgeOptions struct {
 	// TooSmall removes torrents of a known size under PurgeMinSize.
 	TooSmall bool `json:"too_small"`
 	// NoMatch removes torrents without an IMDb or AniDB match. A torrent
-	// whose title gave a quality, resolution, season, episode or year is
-	// kept: it looks like a release the mapper may still match.
+	// whose title gave a quality, season or episode is kept: it looks like
+	// a release the mapper may still match.
 	NoMatch bool `json:"no_match"`
 }
 
@@ -173,18 +173,13 @@ type purgeInfo struct {
 	pending bool
 	// parsed: the title parser has run on this torrent.
 	parsed bool
-	// releaseInfo: the parsed title has a quality, resolution, season,
-	// episode or plausible year.
+	// releaseInfo: the parsed title has a quality, season or episode.
 	releaseInfo bool
 }
 
-// purgeMinYear is the earliest year that counts as release info.
-const purgeMinYear = 1900
-
 // releaseInfoExpr is true for a torrent whose parsed title carries a
-// quality, resolution, season, episode or a year between purgeMinYear and
-// next year.
-const releaseInfoExpr = "(quality != '' OR resolution != '' OR seasons != '' OR episodes != '' OR (year >= ? AND year <= ?))"
+// quality, season or episode.
+const releaseInfoExpr = "(quality != '' OR seasons != '' OR episodes != '')"
 
 func listInfoAfter(after string) ([]purgeInfo, error) {
 	// MatchLab marks a tried torrent in torrent_info; the built-in IMDb mapper
@@ -194,7 +189,7 @@ func listInfoAfter(after string) ([]purgeInfo, error) {
 		pending = "NOT EXISTS (SELECT 1 FROM imdb_torrent it WHERE it.hash = " + TableName + ".hash)"
 	}
 	rows, err := db.Query("SELECT hash, size, "+pending+", parsed_at IS NOT NULL, "+releaseInfoExpr+" FROM "+TableName+
-		" WHERE hash > ? ORDER BY hash LIMIT ?", purgeMinYear, time.Now().Year()+1, after, purgeBatchSize)
+		" WHERE hash > ? ORDER BY hash LIMIT ?", after, purgeBatchSize)
 	if err != nil {
 		return nil, err
 	}
@@ -215,8 +210,8 @@ func listInfoAfter(after string) ([]purgeInfo, error) {
 // unknown size is never too small. A torrent the mapper has not tried yet
 // has no match only because it waits in the queue, so it is kept, but not
 // for a lasting reason; so is one the title parser has not run on yet. A
-// torrent without a match whose title gave release info (quality,
-// resolution, season, episode or year) is kept for a lasting reason.
+// torrent without a match whose title gave release info (quality, season
+// or episode) is kept for a lasting reason.
 func infoPurgeHashes(batch []purgeInfo, opts PurgeOptions) (small, unmatched, kept []string, err error) {
 	var rest []string
 	releaseInfo := map[string]bool{}
