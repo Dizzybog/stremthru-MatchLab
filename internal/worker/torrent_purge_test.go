@@ -21,7 +21,7 @@ func TestTorrentPurgeUsesSavedOptions(t *testing.T) {
 	db.SetForTesting(sqlDB, t.Cleanup)
 
 	insert := func(hash string, size int64, tid string) {
-		_, err := db.Exec("INSERT INTO torrent_info (hash, t_title, size, src, matchlab_retry_count) VALUES (?, 'x', ?, 'dht', 1)", hash, size)
+		_, err := db.Exec("INSERT INTO torrent_info (hash, t_title, size, src, matchlab_retry_count, parsed_at) VALUES (?, 'x', ?, 'dht', 1, ?)", hash, size, db.Timestamp{Time: time.Now()})
 		require.NoError(t, err)
 		if tid != "" {
 			_, err = db.Exec("INSERT INTO imdb_torrent (hash, tid) VALUES (?, ?)", hash, tid)
