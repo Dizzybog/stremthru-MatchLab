@@ -1,10 +1,17 @@
 -- +goose NO TRANSACTION
 -- The daily torrent purge reads only rows changed since its last run, in
--- (timestamp, hash) order. CONCURRENTLY keeps these large tables writable
--- while they are indexed; an interrupted build leaves an invalid index that
--- IF NOT EXISTS would skip, so such leftovers are dropped first.
+-- (timestamp, hash) order.
+--
+-- Merges the fork's earlier purge migrations, whose torrent_purge_check
+-- table was created and later dropped, and keeps their version, the last of
+-- them. A database that still has that table loses it here. CONCURRENTLY
+-- keeps these large tables writable while they are indexed; an interrupted
+-- build leaves an invalid index that IF NOT EXISTS would skip, so such
+-- leftovers are dropped first.
 
 -- +goose Up
+DROP TABLE IF EXISTS "public"."torrent_purge_check";
+
 -- +goose StatementBegin
 DO $$
 DECLARE
