@@ -51,4 +51,24 @@ func TestTorrentPurgeUsesSavedOptions(t *testing.T) {
 	require.Equal(t, want, status.Options)
 	require.Equal(t, int64(1), status.TooSmall)
 	require.Equal(t, int64(1), status.NoMatch)
+
+	// A daily run after it checks only what changed since that run started.
+	// Runs in the same second tie in the job log, so read what Start returns.
+	run := func(trigger string) TorrentPurgeStatus {
+		t.Helper()
+		status, err := StartTorrentPurge(trigger)
+		require.NoError(t, err)
+		require.Eventually(t, func() bool {
+			torrentPurgeState.Lock()
+			defer torrentPurgeState.Unlock()
+			return !torrentPurgeState.active
+		}, 10*time.Second, 20*time.Millisecond)
+		return status
+	}
+	daily := run("daily")
+	require.WithinDuration(t, time.Now().Add(-torrentPurgeCursorOverlap), daily.Since, time.Minute)
+
+	// Other filters make the next daily run check everything again.
+	require.NoError(t, SetTorrentPurgeOptions(torrent_info.PurgeOptions{NonVideo: true}))
+	require.True(t, run("daily").Since.IsZero())
 }
