@@ -588,6 +588,8 @@ func saveMatchLabMappingOnce(t torrent_info.TorrentInfo, m matchLabMapping, file
 	}
 	res, err := tx.Exec(
 		"UPDATE torrent_info SET seasons = ?, episodes = ?, category = ?, matchlab_mapped_at = "+mappedAt+", matchlab_retry_at = ?, matchlab_retry_count = ?"+
+			// The daily purge finds torrents whose mapping changed by updated_at.
+			", updated_at = "+db.CurrentTimestamp+
 			" WHERE hash = ? AND t_title = ? AND parser_input = ? AND matchlab_mapped_at IS NULL"+
 			" AND parser_version = ? AND matchlab_file_revision = ?",
 		seasons, episodes, m.Category, retryAt, retryCount, t.Hash, t.TorrentTitle, t.TorrentTitle, matchlab.ParserVersion, fileRevision,

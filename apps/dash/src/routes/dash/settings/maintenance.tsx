@@ -275,8 +275,8 @@ function TorrentPurgeSection() {
         Removes the torrents the selected filters match from torrent_info,
         torrent_stream, imdb_torrent and anidb_torrent. It runs in the
         background in small batches. The daily run uses the same filters, and
-        skips torrents an earlier run kept in the last 30 days; a manual run
-        checks every torrent.
+        checks only torrents added or changed since the last run; a manual
+        run, or the first run after the filters change, checks every torrent.
       </p>
 
       {data && data.status !== "idle" && (
@@ -285,10 +285,13 @@ function TorrentPurgeSection() {
           {data.updated_at &&
             `, ${DateTime.fromISO(data.updated_at).toLocaleString(DateTime.DATETIME_MED)}`}
           : checked <strong>{data.checked}</strong>
-          {data.skipped > 0 && (
+          {data.since && (
             <>
               {" "}
-              (skipped <strong>{data.skipped}</strong> checked recently)
+              changed since{" "}
+              {DateTime.fromISO(data.since).toLocaleString(
+                DateTime.DATETIME_MED,
+              )}
             </>
           )}
           , removed <strong>{data.no_video}</strong> without video,{" "}

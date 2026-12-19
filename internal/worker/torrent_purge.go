@@ -18,9 +18,9 @@ const torrentPurgeJobName = "purge-non-video"
 const torrentPurgeJobTTL = 7 * 24 * time.Hour
 const torrentPurgeDailyInterval = 24 * time.Hour
 
-// torrentPurgeRecheckAfter is how long a daily run skips a torrent an
-// earlier run kept for a lasting reason. Manual runs check every torrent.
-const torrentPurgeRecheckAfter = 30 * 24 * time.Hour
+// torrentPurgeCursorOverlap is how far before the last run's start a daily
+// run begins, so writes whose transaction started before it are not missed.
+const torrentPurgeCursorOverlap = time.Hour
 
 var ErrTorrentPurgeInProgress = errors.New("a torrent purge is already running")
 var ErrTorrentPurgeNothingSelected = errors.New("no purge filter is selected")
@@ -29,6 +29,17 @@ var torrentPurgeExecute = torrent_info.PurgeTorrents
 
 var torrentPurgeSettings = kv.NewKVStore[bool](&kv.KVStoreConfig{
 	Type: "maintenance:purge-non-video",
+})
+
+// torrentPurgeCursor is when the last completed run started, and with which
+// filters. A daily run with the same filters checks only what changed since.
+type torrentPurgeCursor struct {
+	Since   time.Time                 `json:"since"`
+	Options torrent_info.PurgeOptions `json:"options"`
+}
+
+var torrentPurgeCursorStore = kv.NewKVStore[torrentPurgeCursor](&kv.KVStoreConfig{
+	Type: "maintenance:purge-torrents:cursor",
 })
 
 // TorrentPurgeStatus is stored in the job log and can be read by any dashboard
@@ -42,11 +53,14 @@ type TorrentPurgeStatus struct {
 	Error     string                    `json:"error,omitempty"`
 	Daily     bool                      `json:"daily"`
 	Options   torrent_info.PurgeOptions `json:"options"`
+	// Since is set when the run checked only torrents changed after it.
+	Since time.Time `json:"since,omitzero"`
 }
 
 type torrentPurgeData struct {
 	Trigger string                    `json:"trigger"`
 	Options torrent_info.PurgeOptions `json:"options"`
+	Since   time.Time                 `json:"since,omitzero"`
 	torrent_info.PurgeStats
 }
 
@@ -115,6 +129,7 @@ func GetTorrentPurgeStatus() (TorrentPurgeStatus, error) {
 	}
 	if job.Data != nil {
 		status.Trigger = job.Data.Trigger
+		status.Since = job.Data.Since
 		status.PurgeStats = job.Data.PurgeStats
 	}
 	if status.Status == "started" && time.Since(job.UpdatedAt) > 5*time.Minute {
@@ -155,19 +170,32 @@ func StartTorrentPurge(trigger string) (TorrentPurgeStatus, error) {
 		return TorrentPurgeStatus{}, ErrTorrentPurgeInProgress
 	}
 
-	id := time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z") + "-" + uuid.NewString()
+	started := time.Now()
 	data := torrentPurgeData{Trigger: trigger, Options: opts}
+	// A manual run, or one after the filters changed, checks every torrent.
+	if trigger == "daily" {
+		cursor := torrentPurgeCursor{}
+		if err := torrentPurgeCursorStore.GetValue("cursor", &cursor); err != nil {
+			_ = lock.ReleaseAll()
+			return TorrentPurgeStatus{}, err
+		}
+		if !cursor.Since.IsZero() && cursor.Options == opts {
+			data.Since = cursor.Since.Add(-torrentPurgeCursorOverlap)
+		}
+	}
+
+	id := started.UTC().Format("2006-01-02T15:04:05.000000000Z") + "-" + uuid.NewString()
 	if err := job_log.SaveJobLog(torrentPurgeJobName, id, "started", &data, "", torrentPurgeJobTTL); err != nil {
 		_ = lock.ReleaseAll()
 		return TorrentPurgeStatus{}, err
 	}
 
 	torrentPurgeState.active = true
-	go runTorrentPurge(id, data, lock)
-	return TorrentPurgeStatus{ID: id, Status: "started", Trigger: trigger, UpdatedAt: time.Now().UTC(), Options: opts}, nil
+	go runTorrentPurge(id, data, started, lock)
+	return TorrentPurgeStatus{ID: id, Status: "started", Trigger: trigger, UpdatedAt: time.Now().UTC(), Options: opts, Since: data.Since}, nil
 }
 
-func runTorrentPurge(id string, data torrentPurgeData, lock db.AdvisoryLock) {
+func runTorrentPurge(id string, data torrentPurgeData, started time.Time, lock db.AdvisoryLock) {
 	defer func() {
 		if !lock.ReleaseAll() {
 			torrentPurgeLog.Error("failed to release torrent purge lock", "job", id, "error", lock.Err())
@@ -202,11 +230,7 @@ func runTorrentPurge(id string, data torrentPurgeData, lock db.AdvisoryLock) {
 		}
 	})
 
-	var skipCheckedWithin time.Duration
-	if data.Trigger == "daily" {
-		skipCheckedWithin = torrentPurgeRecheckAfter
-	}
-	stats, cleanErr := torrentPurgeExecute(data.Options, skipCheckedWithin, func(progress torrent_info.PurgeStats) {
+	stats, cleanErr := torrentPurgeExecute(data.Options, data.Since, func(progress torrent_info.PurgeStats) {
 		mu.Lock()
 		data.PurgeStats = progress
 		mu.Unlock()
@@ -219,6 +243,9 @@ func runTorrentPurge(id string, data torrentPurgeData, lock db.AdvisoryLock) {
 		save("failed", cleanErr.Error())
 		torrentPurgeLog.Error("torrent purge failed", "job", id, "error", cleanErr)
 		return
+	}
+	if err := torrentPurgeCursorStore.Set("cursor", torrentPurgeCursor{Since: started, Options: data.Options}); err != nil {
+		torrentPurgeLog.Error("failed to store torrent purge cursor", "job", id, "error", err)
 	}
 	save("done", "")
 	torrentPurgeLog.Info("torrent purge completed", "job", id, "checked", stats.Checked, "no_video", stats.NoVideo, "too_small", stats.TooSmall, "no_match", stats.NoMatch)
