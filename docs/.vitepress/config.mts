@@ -88,7 +88,6 @@ export default defineConfig({
         items: [
           { text: "Overview", link: "/integrations/" },
           { text: "AniList", link: "/integrations/anilist" },
-          { text: "BitTrawler", link: "/integrations/bittrawler" },
           { text: "GitHub", link: "/integrations/github" },
           { text: "Letterboxd", link: "/integrations/letterboxd" },
           { text: "MatchLab", link: "/integrations/matchlab" },

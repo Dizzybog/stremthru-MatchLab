@@ -282,8 +282,6 @@ func handleResetWorkerProgress(w http.ResponseWriter, r *http.Request) {
 	switch name {
 	case "sync-bitmagnet":
 		err = worker.ResetSyncBitmagnetCursor()
-	case "sync-bittrawler":
-		err = worker.ResetSyncBittrawlerCursor()
 	case "sync-dmm-hashlist":
 		err = worker.ResetSyncDMMHashlistProgress()
 	default:

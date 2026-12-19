@@ -22,7 +22,6 @@ var running_worker struct {
 	sync_anidb_titles           bool
 	sync_animetosho             bool
 	sync_bitmagnet              bool
-	sync_bittrawler             bool
 	sync_dmm_hashlist           bool
 	sync_imdb                   bool
 	map_anidb_torrent           bool
@@ -114,9 +113,6 @@ var WorkerDetailsById = map[string]*WorkerDetail{
 	},
 	"sync-bitmagnet": {
 		Title: "Sync Bitmagnet",
-	},
-	"sync-bittrawler": {
-		Title: "Sync BitTrawler",
 	},
 	"sync-animetosho": {
 		Title: "Sync AnimeTosho",
@@ -377,9 +373,6 @@ func InitWorkers() func() {
 			if running_worker.sync_bitmagnet {
 				return true, "sync_bitmagnet is running"
 			}
-			if running_worker.sync_bittrawler {
-				return true, "sync_bittrawler is running"
-			}
 			if running_worker.sync_dmm_hashlist {
 				return true, "sync_dmm_hashlist is running"
 			}
@@ -517,9 +510,6 @@ func InitWorkers() func() {
 			}
 			if running_worker.sync_bitmagnet {
 				return true, "sync_bitmagnet is running"
-			}
-			if running_worker.sync_bittrawler {
-				return true, "sync_bittrawler is running"
 			}
 			if running_worker.sync_dmm_hashlist {
 				return true, "sync_dmm_hashlist is running"
@@ -716,9 +706,6 @@ func InitWorkers() func() {
 			if running_worker.sync_bitmagnet {
 				return true, "sync_bitmagnet is running"
 			}
-			if running_worker.sync_bittrawler {
-				return true, "sync_bittrawler is running"
-			}
 			if running_worker.sync_dmm_hashlist {
 				return true, "sync_dmm_hashlist is running"
 			}
@@ -807,46 +794,6 @@ func InitWorkers() func() {
 		workers = append(workers, worker)
 	}
 
-	if worker := InitSyncBittrawlerWorker(&WorkerConfig{
-		Disabled:          !config.Integration.Bittrawler.IsEnabled(),
-		Name:              "sync-bittrawler",
-		Interval:          60 * time.Minute,
-		RunAtStartupAfter: 90 * time.Second,
-		RunExclusive:      true,
-		ShouldWait: func() (bool, string) {
-			mutex.Lock()
-			defer mutex.Unlock()
-
-			if running_worker.sync_imdb {
-				return true, "sync_imdb is running"
-			}
-
-			if running_worker.sync_dmm_hashlist {
-				return true, "sync_dmm_hashlist is running"
-			}
-
-			if running_worker.sync_bitmagnet {
-				return true, "sync_bitmagnet is running"
-			}
-
-			return false, ""
-		},
-		OnStart: func() {
-			mutex.Lock()
-			defer mutex.Unlock()
-
-			running_worker.sync_bittrawler = true
-		},
-		OnEnd: func() {
-			mutex.Lock()
-			defer mutex.Unlock()
-
-			running_worker.sync_bittrawler = false
-		},
-	}); worker != nil {
-		workers = append(workers, worker)
-	}
-
 	if worker := InitSyncAnimeToshoWorker(&WorkerConfig{
 		// animetosho.org is shutting down; disable regardless of the "anime" feature.
 		Disabled:          true,
@@ -863,9 +810,6 @@ func InitWorkers() func() {
 			}
 			if running_worker.sync_bitmagnet {
 				return true, "sync_bitmagnet is running"
-			}
-			if running_worker.sync_bittrawler {
-				return true, "sync_bittrawler is running"
 			}
 			if running_worker.sync_dmm_hashlist {
 				return true, "sync_dmm_hashlist is running"
