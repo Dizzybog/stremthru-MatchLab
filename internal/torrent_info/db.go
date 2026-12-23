@@ -1498,7 +1498,7 @@ func ListHashesByStremId(stremId string) ([]string, error) {
 	var args []any
 
 	if strings.Contains(stremId, ":") {
-		args = make([]any, 0, 5)
+		args = make([]any, 0, 7)
 		query += query_list_hashes_by_stremid_from_torrent_stream
 		args = append(args, stremId)
 		parts := strings.SplitN(stremId, ":", 3)
@@ -1508,8 +1508,8 @@ func ListHashesByStremId(stremId string) ([]string, error) {
 			query += " UNION " + query_list_hashes_by_stremid_from_imdb_torrent_for_series
 			args = append(args, parts[0], "%,"+parts[1]+",%", "%,"+parts[2]+",%")
 		case 2:
-			query += " UNION " + query_list_hashes_by_stremid_from_imdb_torrent_for_series
-			args = append(args, parts[0], "%,"+parts[1]+",%", "%")
+			query += " UNION " + query_list_hashes_by_stremid_from_torrent_stream + " UNION " + query_list_hashes_by_stremid_from_imdb_torrent_for_series
+			args = append(args, stremId, stremId+":%", parts[0], "%,"+parts[1]+",%", "%")
 		}
 	} else {
 		args = make([]any, 0, 3)
