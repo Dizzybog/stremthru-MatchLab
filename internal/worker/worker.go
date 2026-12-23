@@ -10,7 +10,6 @@ import (
 	"github.com/MunifTanjim/stremthru/internal/db"
 	"github.com/MunifTanjim/stremthru/internal/job_log"
 	"github.com/MunifTanjim/stremthru/internal/logger"
-	"github.com/MunifTanjim/stremthru/internal/matchlab"
 	"github.com/MunifTanjim/stremthru/internal/util"
 	"github.com/MunifTanjim/stremthru/internal/worker/worker_queue"
 	"github.com/madflojo/tasks"
@@ -933,10 +932,6 @@ func InitWorkers() func() {
 		OnEnd:   func() {},
 	}); worker != nil {
 		workers = append(workers, worker)
-	}
-
-	if matchlab.Enabled() {
-		startMatchLabRangeBackfill()
 	}
 
 	stopTorrentPurge := func() {}
