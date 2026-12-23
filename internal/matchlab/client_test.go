@@ -166,3 +166,27 @@ func TestPermanentFailuresAreMarked(t *testing.T) {
 		t.Fatalf("invalid UTF-8 title: %v", err)
 	}
 }
+
+func TestFileSIDUsesFirstEpisodeOfAFewEpisodes(t *testing.T) {
+	for _, tc := range []struct {
+		start, end, want string
+	}{
+		{"tt0083437:1:1", "tt0083437:1:2", "tt0083437:1:1"}, // double episode
+		{"tt0083437:1:5", "tt0083437:1:8", "tt0083437:1:5"}, // four episodes
+		{"tt0083437:1:3", "tt0083437:1:3", "tt0083437:1:3"}, // one episode
+		{"tt0083437:1:1", "tt0083437:1:22", ""},             // a season pack
+		{"tt0083437:1:5", "tt0083437:1:9", ""},              // five episodes
+		{"tt0083437:1:22", "tt0083437:2:1", ""},             // across seasons
+		{"tt0083437:1:1", "tt0000001:1:2", ""},              // across titles
+		{"tt0083437:1:2", "tt0083437:1:1", ""},              // backwards
+		{"tt0083437", "tt0083437:1:2", ""},                  // not an episode
+	} {
+		r := Response{SIDStart: strptr(tc.start), SIDEnd: strptr(tc.end)}
+		if got := r.FileSID(); got != tc.want {
+			t.Errorf("%s..%s: got %q, want %q", tc.start, tc.end, got, tc.want)
+		}
+	}
+	if got := (Response{}).FileSID(); got != "" {
+		t.Errorf("no match: got %q", got)
+	}
+}
