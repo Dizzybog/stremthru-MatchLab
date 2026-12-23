@@ -105,6 +105,30 @@ func (r Response) SingleSID() string {
 	return ""
 }
 
+// maxFileEpisodeSpan caps the episodes one file may hold for FileSID: a
+// wider range is a season pack read as one file, not a double episode.
+const maxFileEpisodeSpan = 4
+
+// FileSID is the SID to store for one file: its episode, or the first
+// episode of a file that holds a few episodes of one season, such as
+// S01E01-E02. Stremio then finds a double episode under its first episode,
+// as with the native parser; the later episodes of the file are not found.
+func (r Response) FileSID() string {
+	if sid := r.SingleSID(); sid != "" {
+		return sid
+	}
+	if r.SIDStart == nil || r.SIDEnd == nil {
+		return ""
+	}
+	id, season, first, isEpisode, ok := ParseSID(*r.SIDStart)
+	endID, endSeason, last, endIsEpisode, endOK := ParseSID(*r.SIDEnd)
+	if !ok || !endOK || !isEpisode || !endIsEpisode || id != endID || season != endSeason ||
+		last <= first || last-first >= maxFileEpisodeSpan {
+		return ""
+	}
+	return *r.SIDStart
+}
+
 func (r Response) SingleASID() string {
 	if r.ASIDStart != nil && r.ASIDEnd != nil && *r.ASIDStart == *r.ASIDEnd {
 		return *r.ASIDStart

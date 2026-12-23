@@ -557,7 +557,7 @@ func saveMatchLabMappingOnce(t torrent_info.TorrentInfo, m matchLabMapping, file
 	files := slices.Clone(m.Files)
 	slices.SortFunc(files, func(a, b matchLabFileResult) int { return strings.Compare(a.Path, b.Path) })
 	for _, f := range files {
-		sid, asid := f.Match.SingleSID(), f.Match.SingleASID()
+		sid, asid := f.Match.FileSID(), f.Match.SingleASID()
 		if sid == "" {
 			sid = "*" // StremThru's explicit unmatched file sentinel
 		}
