@@ -19,6 +19,8 @@ var classifiedAnimeIMDb = cache.NewLRUCache[bool](&cache.CacheConfig{
 	MaxSize:  4096,
 })
 
+// verifiedMatchLabAnimeForIMDb reports whether MatchLab matched an anime with this
+// IMDb id.
 func verifiedMatchLabAnimeForIMDb(imdbID string, result matchlab.Response) bool {
 	if !result.HasAnime() {
 		return false

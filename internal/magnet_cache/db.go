@@ -38,6 +38,7 @@ type MagnetCache struct {
 	Files      torrent_stream.Files
 }
 
+// staleCutoff is the time before which an entry with this status is stale.
 func staleCutoff(storeCode store.StoreCode, isCached bool) time.Time {
 	staleTime := config.StoreContentCachedStaleTime.GetStaleTime(isCached, string(storeCode.Name()))
 	// SQLite stores modified_at in whole seconds. Truncation makes IsStale
@@ -98,6 +99,7 @@ func GetStatusByHashes(storeCode store.StoreCode, hashes []string, sid string) (
 	return getByHashes(storeCode, hashes, sid, false)
 }
 
+// getByHashes serves GetByHashes (withFiles) and GetStatusByHashes.
 func getByHashes(storeCode store.StoreCode, hashes []string, sid string, withFiles bool) ([]MagnetCache, error) {
 	if len(hashes) == 0 {
 		return []MagnetCache{}, nil

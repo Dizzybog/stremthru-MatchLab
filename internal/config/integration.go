@@ -30,6 +30,8 @@ func (c integrationConfigBitmagnet) IsEnabled() bool {
 	return c.BaseURL != nil && c.DatabaseURI != ""
 }
 
+// integrationConfigBittrawler needs both the API, for the store schema version,
+// and the data directory the shard files are read from.
 type integrationConfigBittrawler struct {
 	BaseURL *url.URL
 	DataDir string
@@ -39,6 +41,8 @@ func (c integrationConfigBittrawler) IsEnabled() bool {
 	return c.BaseURL != nil && c.DataDir != ""
 }
 
+// integrationConfigMatchLab: Timeout applies to each request, and Concurrent is
+// the most requests in flight.
 type integrationConfigMatchLab struct {
 	URL        string
 	Timeout    time.Duration

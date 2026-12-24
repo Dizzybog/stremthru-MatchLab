@@ -102,7 +102,7 @@ Remove the URL and restart. Torrents that MatchLab parsed are reparsed by the na
 - **`imdb_torrent`:** one row per IMDb title found. A mixed pack can have several.
 - **`torrent_info.seasons`:** a sorted list (`1,2,3`). `episodes` is filled only for single-season torrents (for example `1,…,7`), with at most 2,048 values. For packs spanning several seasons it stays empty, because it cannot say which season an episode belongs to.
 - **`anidb_torrent`:** one row per AniDB title and numbering (`ani`, `tv` or absolute `abs`), with `ep_start`, `ep_end` and the exact `eps`. Missing episodes are never filled in. For ranges that cross a season or an AniDB title, the exact segments come from `POST /debug/match`. An unknown AniDB season is stored as `-1`.
-- **File identities:** a file gets a `sid`/`asid` only when it matches exactly one movie or episode. Files holding several episodes are not labelled as one, and unmatched files get `sid = '*'`.
+- **File identities:** a file that matches one movie or episode gets its `sid`/`asid`. A file with two to four episodes of one season (`S01E01-E02`) gets the `sid` of the first one. A wider range, or no match, gives `sid = '*'`.
 - **Episode numbering:** anime seasons follow MatchLab's TVDB-style numbering, which may differ from IMDb's. StremThru stores it as returned and does not convert it.
 
 ### Limits

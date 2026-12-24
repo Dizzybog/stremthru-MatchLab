@@ -77,6 +77,7 @@ With `+mlpremap`:
 
 - **Stored results:** Stremio Torz and StremThru's Torznab endpoint answer from torrents and file matches already stored. Season packs are not parsed during the request; an episode is served only from a file MatchLab matched to it.
 - **Background refresh:** indexer searches and peer pulls run in bounded background workers. New results show up on the next request.
+- **Season packs:** packs whose files are not known yet are checked with your debrid services in the background, at most every 10 minutes per season. A cached pack appears once MatchLab has mapped its files; an uncached one is shown as uncached when its season is known (for anime, also when it is not).
 - **Confirmed debrid status:** before answering, Torz waits for your debrid services to report the cache status of the torrents it shows. A provider error is not treated as "not cached".
 
 Without the flag, Torz uses the original synchronous request path, including file-name based episode matching. `mlpremap` can be combined with `anime`.

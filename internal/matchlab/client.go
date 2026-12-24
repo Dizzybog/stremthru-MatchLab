@@ -24,6 +24,8 @@ import (
 // produced by MatchLab so switching engines triggers a new parsing pass.
 const ParserVersion = 10000
 
+// Response is MatchLab's answer to /match: the first and last IMDb coordinate
+// (sid) and AniDB coordinate (asid) of the title. A nil field means no match.
 type Response struct {
 	SIDStart  *string `json:"sid_start"`
 	SIDEnd    *string `json:"sid_end"`
@@ -31,6 +33,8 @@ type Response struct {
 	ASIDEnd   *string `json:"asid_end"`
 }
 
+// UnmarshalJSON requires exactly the four fields, so an answer from something
+// other than MatchLab is an error instead of a no-match.
 func (r *Response) UnmarshalJSON(data []byte) error {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
@@ -83,6 +87,7 @@ func ParseSID(s string) (string, int, int, bool, bool) {
 	return parts[0], season, episode, true, true
 }
 
+// ParseASID splits "<anidb id>:<episode>", and reports whether it is valid.
 func ParseASID(s string) (string, int, bool) {
 	id, ep, ok := strings.Cut(s, ":")
 	if !ok || len(id) == 0 || strings.Contains(ep, ":") {
@@ -129,6 +134,7 @@ func (r Response) FileSID() string {
 	return *r.SIDStart
 }
 
+// SingleASID is the ASID of a file that holds one episode, else "".
 func (r Response) SingleASID() string {
 	if r.ASIDStart != nil && r.ASIDEnd != nil && *r.ASIDStart == *r.ASIDEnd {
 		return *r.ASIDStart
@@ -140,6 +146,8 @@ func (r Response) HasAnime() bool {
 	return r.ASIDStart != nil || r.ASIDEnd != nil
 }
 
+// Validate rejects malformed ids and SID endpoints that are of different titles
+// or in the wrong order.
 func (r Response) Validate() error {
 	for _, v := range []*string{r.SIDStart, r.SIDEnd} {
 		if v == nil {
@@ -212,6 +220,8 @@ type Parsed struct {
 	Volumes      []int           `json:"volumes"`
 }
 
+// ToPTTResult converts to the native parser's result type. MatchLab may send year
+// and 3d as a string or as a number or boolean; both forms are accepted.
 func (p Parsed) ToPTTResult() *ptt.Result {
 	threeD := ""
 	if len(p.ThreeD) > 0 && string(p.ThreeD) != "null" {
@@ -248,12 +258,14 @@ func (p Parsed) ToPTTResult() *ptt.Result {
 	}
 }
 
+// Client calls one MatchLab server. slots bounds the requests in flight.
 type Client struct {
 	base  *url.URL
 	http  *http.Client
 	slots chan struct{}
 }
 
+// NewClient returns nil without an error when rawURL is empty: MatchLab is off.
 func NewClient(rawURL string, timeout time.Duration, concurrency int) (*Client, error) {
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
@@ -281,6 +293,7 @@ func NewClient(rawURL string, timeout time.Duration, concurrency int) (*Client, 
 	}, nil
 }
 
+// Default is the client of the configured server, nil when MatchLab is off.
 var Default = func() *Client {
 	c := config.Integration.MatchLab
 	client, err := NewClient(c.URL, c.Timeout, c.Concurrent)
@@ -306,6 +319,8 @@ func permanent(err error) error { return permanentError{err} }
 // IsPermanent reports whether err cannot succeed when retried unchanged.
 func IsPermanent(err error) bool { return errors.Is(err, ErrPermanent) }
 
+// request posts the title to endpoint and decodes the answer into output. Errors
+// that a retry cannot fix are marked permanent.
 func (c *Client) request(ctx context.Context, endpoint, title string, output any) error {
 	if c == nil {
 		return errors.New("MatchLab is not configured")
@@ -356,6 +371,7 @@ func (c *Client) request(ctx context.Context, endpoint, title string, output any
 	return nil
 }
 
+// Match returns the identity of a release title or file path.
 func (c *Client) Match(ctx context.Context, title string) (Response, error) {
 	var result Response
 	if err := c.request(ctx, "/match", title, &result); err != nil {
@@ -379,6 +395,7 @@ type EpisodeSegment struct {
 	EndAbsolute       *int   `json:"end_absolute"`
 }
 
+// Valid rejects reversed, mismatched or absurdly long ranges.
 func (s EpisodeSegment) Valid() bool {
 	if _, err := strconv.Atoi(s.AniDBID); err != nil {
 		return false
@@ -394,6 +411,8 @@ func (s EpisodeSegment) Valid() bool {
 				*s.EndAbsolute-*s.StartAbsolute <= 2047))
 }
 
+// DebugMatch is the part of the /debug/match answer used here: the segments of a
+// range that spans several seasons or AniDB titles.
 type DebugMatch struct {
 	Selected *struct {
 		IMDbID       string `json:"imdb_id"`
@@ -405,6 +424,7 @@ type DebugMatch struct {
 	} `json:"selected"`
 }
 
+// Debug returns the verified episode segments behind a match.
 func (c *Client) Debug(ctx context.Context, title string) (*DebugMatch, error) {
 	var result DebugMatch
 	if err := c.request(ctx, "/debug/match", title, &result); err != nil {
@@ -420,6 +440,7 @@ func (c *Client) Debug(ctx context.Context, title string) (*DebugMatch, error) {
 	return &result, nil
 }
 
+// Health returns an error until MatchLab is ready to answer.
 func (c *Client) Health(ctx context.Context) error {
 	if c == nil {
 		return errors.New("MatchLab is not configured")
@@ -441,6 +462,7 @@ func (c *Client) Health(ctx context.Context) error {
 	return nil
 }
 
+// Parse returns the release metadata of a title in the native parser's format.
 func (c *Client) Parse(ctx context.Context, title string) (*ptt.Result, error) {
 	var result Parsed
 	if err := c.request(ctx, "/parse", title, &result); err != nil {

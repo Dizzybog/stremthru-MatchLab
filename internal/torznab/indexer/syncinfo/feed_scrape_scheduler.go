@@ -36,6 +36,8 @@ func feedScrapeQuery() url.Values {
 	}
 }
 
+// feedScrapeResult is the outcome of one indexer in a cycle, for the logs. status
+// is "done", "skipped" or "failed".
 type feedScrapeResult struct {
 	status         string
 	fetched        int
@@ -48,8 +50,8 @@ type feedScrapeResult struct {
 }
 
 // This is deliberately separate from the on-demand, SID-based indexer sync.
-// Only explicitly opted-in indexers are polled, whether or not their power
-// toggle is on: the toggle only gates sync queueing and searching.
+// Only explicitly opted-in indexers are polled, in every power
+// state: the state only gates sync queueing and searching.
 var _ = job.NewScheduler(&job.SchedulerConfig[struct{}]{
 	Id:                feedScrapeSchedulerId,
 	Title:             "Scrape Torznab Feeds",
@@ -66,8 +68,8 @@ var _ = job.NewScheduler(&job.SchedulerConfig[struct{}]{
 		// Do not begin an ingestion batch while a MatchLab reset is active.
 		db.WaitForMaintenance()
 
-		// The power toggle only stops sync queueing and searching. Feed
-		// scraping follows its own opt-in, so a disabled indexer still scrapes.
+		// GetAll, not GetAllSearching: an indexer that is switched off still
+		// scrapes its feed when opted in.
 		indexers, err := torznab_indexer.GetAll()
 		if err != nil {
 			log.Error("failed to list feed indexers", "error", err)
@@ -119,6 +121,8 @@ var _ = job.NewScheduler(&job.SchedulerConfig[struct{}]{
 	},
 })
 
+// scrapeTorznabFeed stores the newest releases of one indexer, and queues a search
+// for each title found.
 func scrapeTorznabFeed(indexer *torznab_indexer.TorznabIndexer, log *logger.Logger) (result feedScrapeResult) {
 	started := time.Now()
 	result.status = "failed"

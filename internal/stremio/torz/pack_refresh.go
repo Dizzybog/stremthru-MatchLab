@@ -70,10 +70,13 @@ func init() {
 	}
 }
 
+// packRefreshKey is per season: its episodes share the same packs.
 func packRefreshKey(userScope string, nsid *torrent_stream.NormalizedStremId) string {
 	return util.MD5Hash(userScope + "|" + nsid.Id + ":" + nsid.Season)
 }
 
+// runPackRefresh checks the season's packs with the user's debrid services and
+// stores the streams of the uncached ones.
 func runPackRefresh(job packRefreshJob) {
 	defer func() {
 		_ = recentPackRefresh.Add(job.key, true)
@@ -163,6 +166,7 @@ func getUncachedPackStreams(userScope string, nsid *torrent_stream.NormalizedStr
 	return copyPackStreams(stored, shown, isCachedByHash)
 }
 
+// copyPackStreams copies the stored streams that are neither shown nor cached.
 func copyPackStreams(stored []WrappedStream, shown []string, isCachedByHash map[string]string) []WrappedStream {
 	skip := make(map[string]struct{}, len(shown))
 	for _, hash := range shown {

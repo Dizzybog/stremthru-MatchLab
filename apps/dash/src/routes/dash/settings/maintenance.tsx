@@ -36,6 +36,8 @@ export const Route = createFileRoute("/dash/settings/maintenance")({
   },
 });
 
+// The texts mirror the rules in internal/torrent_info/purge.go. Filters marked
+// danger are shown apart, in the Danger Zone.
 const purgeFilters: {
   danger?: boolean;
   description: string;
@@ -210,6 +212,8 @@ function RouteComponent() {
   );
 }
 
+// Filters and the daily switch are saved on the server as soon as they change;
+// both manual and daily runs use what is saved.
 function TorrentPurgeSection() {
   const status = useTorrentPurgeStatus();
   const { start, update } = useTorrentPurgeMutation();
@@ -275,8 +279,8 @@ function TorrentPurgeSection() {
         Removes the torrents the selected filters match from torrent_info,
         torrent_stream, imdb_torrent and anidb_torrent. It runs in the
         background in small batches. The daily run uses the same filters, and
-        checks only torrents added or changed since the last run; a manual
-        run, or the first run after the filters change, checks every torrent.
+        checks only torrents added or changed since the last run; a manual run,
+        or the first run after the filters change, checks every torrent.
       </p>
 
       {data && data.status !== "idle" && (
