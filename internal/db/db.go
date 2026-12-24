@@ -56,7 +56,7 @@ var FnJSONObject string
 var FnMax string
 
 // maintenanceWriteGate blocks new StremThru writes and drains active
-// transactions while a global MatchLab mapping reset owns the database.
+// transactions while a batch of the global MatchLab mapping reset runs.
 // Read-only queries and the maintenance job heartbeat remain available.
 var maintenanceWriteGate sync.RWMutex
 
@@ -180,7 +180,7 @@ func WaitForMaintenance() {
 	maintenanceWriteGate.RUnlock()
 }
 
-// Exec blocks ordinary StremThru writes while the global reset is active.
+// Exec waits while a batch of the global reset is running.
 // Each standalone statement holds a shared gate until it finishes.
 func Exec(query string, args ...any) (sql.Result, error) {
 	maintenanceWriteGate.RLock()
@@ -238,6 +238,8 @@ type Tx struct {
 	closed  sync.Once
 }
 
+// finish releases the maintenance gate once, whichever of Commit and Rollback
+// runs first.
 func (tx *Tx) finish() {
 	tx.closed.Do(func() {
 		if tx.onClose != nil {
@@ -268,6 +270,8 @@ func (tx *Tx) Rollback() error {
 	return tx.tx.Rollback()
 }
 
+// beginWithGate starts a transaction for a caller that holds the gate; onClose
+// releases it when the transaction ends, or right away if it cannot start.
 func beginWithGate(onClose func()) (*Tx, error) {
 	tx, err := db.Begin()
 	if err != nil {

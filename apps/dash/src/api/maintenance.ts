@@ -13,6 +13,8 @@ export type TorrentPurgeOptions = {
   too_small: boolean;
 };
 
+// The counts are of the latest run. since is set when that run checked only
+// torrents changed after it.
 export type TorrentPurgeStatus = {
   checked: number;
   daily: boolean;
@@ -91,6 +93,7 @@ export function useTorrentPurgeMutation() {
   return { start, update };
 }
 
+// Polls only while a purge is running.
 export function useTorrentPurgeStatus() {
   return useQuery({
     queryFn: async () => {

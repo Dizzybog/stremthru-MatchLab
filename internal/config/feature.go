@@ -83,12 +83,14 @@ func (f FeatureConfig) HasTorz() bool {
 	return f.IsEnabled(FeatureTorz)
 }
 
-// mlpremap requires MatchLab's precomputed file identities. Falling back to
-// the original path without MatchLab also preserves original result semantics.
+// CanUseMLPremap reports whether mlpremap can run: it requires MatchLab's
+// precomputed file identities. Without MatchLab, the original request path and
+// its results are kept.
 func (f FeatureConfig) CanUseMLPremap(hasMatchLab bool) bool {
 	return hasMatchLab && f.HasTorz() && f.IsEnabled(FeatureMLPremap)
 }
 
+// HasMLPremap reports whether Torz answers from stored MatchLab matches.
 func (f FeatureConfig) HasMLPremap() bool {
 	return f.CanUseMLPremap(Integration.MatchLab.IsEnabled())
 }

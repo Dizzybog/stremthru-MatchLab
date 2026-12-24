@@ -15,9 +15,9 @@ type debridAvailability struct {
 	HasErr       bool
 }
 
-// awaitDebridAvailability is deliberately synchronous. Unlike the former
-// background queue, it must finish before the stream handler labels any
-// torrent as cached or uncached.
+// awaitDebridAvailability is deliberately synchronous: the stream handler must
+// not label a torrent as cached or uncached before the check is done. Only a
+// check without any answer is an error.
 func awaitDebridAvailability(check func() debridAvailability) (debridAvailability, error) {
 	result := check()
 	if result.HasErr && len(result.ByHash) == 0 {
@@ -30,8 +30,8 @@ func awaitDebridAvailability(check func() debridAvailability) (debridAvailabilit
 	return result, nil
 }
 
-// Only check hashes belonging to streams that will actually be rendered.
-// Deduplicating also prevents repeated checks for multiple files per torrent.
+// debridCandidateHashes returns the hashes to check: only those belonging
+// to streams that will actually be rendered, each once.
 func debridCandidateHashes(streams []WrappedStream) []string {
 	hashes := make([]string, 0, len(streams))
 	seen := make(map[string]struct{}, len(streams))

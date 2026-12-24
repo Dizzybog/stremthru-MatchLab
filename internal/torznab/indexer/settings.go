@@ -36,6 +36,7 @@ type Settings struct {
 	AutoPages bool `json:"auto_pages,omitempty"`
 }
 
+// Validate checks the values a dashboard user can enter.
 func (s Settings) Validate() error {
 	if s.Limit < 0 || s.Limit > MaxSettingsLimit {
 		return fmt.Errorf("limit must be between 0 and %d", MaxSettingsLimit)

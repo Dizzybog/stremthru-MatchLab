@@ -16,9 +16,11 @@ func GetUnplayableHashes(hashes []string, animeEpisode bool) (map[string]bool, e
 	result := map[string]bool{}
 	for chunk := range slices.Chunk(hashes, 400) {
 		cond, args := db.InStringValues(chunk)
+		// The hashes limit both tables: from s.h alone, PostgreSQL may read all
+		// of torrent_info for the join.
 		rows, err := db.Query(
 			"SELECT s.h, s.p, t.matchlab_mapped_at IS NOT NULL FROM "+ts.TableName+" s JOIN "+TableName+" t ON t.hash = s.h"+
-				" WHERE s.h "+cond, args...,
+				" WHERE s.h "+cond+" AND t.hash "+cond, slices.Concat(args, args)...,
 		)
 		if err != nil {
 			return nil, err

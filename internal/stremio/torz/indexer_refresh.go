@@ -28,8 +28,9 @@ var recentIndexerRefresh = cache.NewLRUCache[bool](&cache.CacheConfig{
 	MaxSize:  4096,
 })
 
-// An indexer's download URL may contain private tracker credentials. Store it
-// temporarily per user configuration rather than putting it into torrent_info.
+// indexerSourceLinks: an indexer's download URL may contain private tracker
+// credentials, so it is kept for a while per user configuration instead of in
+// torrent_info.
 var indexerSourceLinks = cache.NewLRUCache[string](&cache.CacheConfig{
 	Name:     "stremio:torz:indexer_source_links",
 	Lifetime: time.Hour,

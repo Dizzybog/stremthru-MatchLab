@@ -28,6 +28,7 @@ type matchLabFileResult struct {
 	Segments []matchlab.EpisodeSegment
 }
 
+// matchLabMapping is everything one MatchLab pass stores for a torrent.
 type matchLabMapping struct {
 	IMDbIDs  []string
 	Seasons  []int
@@ -42,6 +43,7 @@ type matchLabSeasonEpisode struct {
 	episode int
 }
 
+// matchLabAnimeGroup collects the episodes of one future anidb_torrent row.
 type matchLabAnimeGroup struct {
 	id      string
 	season  int
@@ -67,7 +69,7 @@ func mergeMatchLabIdentity(ids map[string]struct{}, coords map[string][]matchLab
 	}
 }
 
-// addRange promotes only a verified, bounded same-season interval. At the
+// addMatchLabRange promotes only a verified, bounded same-season interval. At the
 // torrent level, the user wants episodes 1..N, never a comma list across
 // multiple seasons where the episode number no longer has one meaning.
 func addMatchLabRange(coords map[string][]matchLabSeasonEpisode, r matchlab.Response) {
@@ -85,6 +87,9 @@ func addMatchLabRange(coords map[string][]matchLabSeasonEpisode, r matchlab.Resp
 	}
 }
 
+// addMatchLabAnime adds the AniDB episodes of a match to groups, and its TVDB-style
+// season and episode when both sides are one single episode. ids maps an AniDB id
+// to its season, -1 when unknown.
 func addMatchLabAnime(groups map[string]*matchLabAnimeGroup, ids map[string]int, r matchlab.Response) {
 	if r.ASIDStart == nil && r.ASIDEnd == nil {
 		return
@@ -152,6 +157,8 @@ func addMatchLabAnime(groups map[string]*matchLabAnimeGroup, ids map[string]int,
 	}
 }
 
+// addMatchLabSegments adds verified segments in all numberings they carry: AniDB,
+// TVDB-style and absolute.
 func addMatchLabSegments(groups map[string]*matchLabAnimeGroup, seasons map[string]int, segments []matchlab.EpisodeSegment) {
 	for _, segment := range segments {
 		if !segment.Valid() {
@@ -455,12 +462,15 @@ func matchlabEligibleFile(file torrent_stream.File) bool {
 	return false
 }
 
+// matchlabFilePath is the title sent to MatchLab for a file in a torrent.
 func matchlabFilePath(torrentTitle string, file torrent_stream.File) string {
 	// A complete path lets MatchLab inherit title from a parent folder while
 	// letting the leaf's episode coordinate win over a pack-level season.
 	return strings.TrimRight(torrentTitle, "/") + "/" + strings.TrimLeft(strings.ReplaceAll(file.Path, "\\", "/"), "/")
 }
 
+// matchlabBestFileResult matches one file, with up to three requests, and returns
+// the best match and the title that gave it.
 func matchlabBestFileResult(ctx context.Context, torrentTitle string, file torrent_stream.File, whole matchlab.Response) (matchlab.Response, string, error) {
 	combinedTitle := matchlabFilePath(torrentTitle, file)
 	combined, err := matchlab.Default.Match(ctx, combinedTitle)
@@ -500,6 +510,8 @@ func matchlabBestFileResult(ctx context.Context, torrentTitle string, file torre
 	return combined, combinedTitle, nil
 }
 
+// matchlabNeedsDetail reports an anime range, whose endpoints do not tell which
+// episodes in between are mapped.
 func matchlabNeedsDetail(r matchlab.Response) bool {
 	if !r.HasAnime() {
 		return false
@@ -513,6 +525,8 @@ func matchlabNeedsDetail(r matchlab.Response) bool {
 	return false
 }
 
+// matchlabVerifiedSegments asks for the segments of an anime range, or returns nil
+// when the match needs none.
 func matchlabVerifiedSegments(ctx context.Context, title string, r matchlab.Response) ([]matchlab.EpisodeSegment, error) {
 	if !matchlabNeedsDetail(r) {
 		return nil, nil
@@ -533,13 +547,14 @@ func matchlabVerifiedSegments(ctx context.Context, title string, r matchlab.Resp
 	return d.Selected.EpisodeRange.Segments, nil
 }
 
-// Store changes in one transaction. A stale old IMDb/AniDB mapping must not
-// survive a new authoritative MatchLab pass, and a failed HTTP request must
-// never create a false no-match.
+// matchlabMappingNeedsRetry reports a successful answer without any identity.
 func matchlabMappingNeedsRetry(m matchLabMapping) bool {
 	return len(m.IMDbIDs) == 0 && len(m.AniDB) == 0
 }
 
+// saveMatchLabMapping replaces all of a torrent's identities in one
+// transaction, so no old IMDb or AniDB mapping survives a new MatchLab pass. A
+// torrent that changed since fileRevision was read is left for the next pass.
 func saveMatchLabMapping(t torrent_info.TorrentInfo, m matchLabMapping, fileRevision int64) error {
 	return db.RetryOnBusy(func() error { return saveMatchLabMappingOnce(t, m, fileRevision) })
 }
@@ -630,6 +645,7 @@ func saveMatchLabMappingOnce(t torrent_info.TorrentInfo, m matchLabMapping, file
 	return nil
 }
 
+// intsCSV formats values as torrent_info stores seasons and episodes: "1,2,3".
 func intsCSV(values []int) string {
 	out := make([]string, len(values))
 	for i, v := range values {
@@ -638,6 +654,9 @@ func intsCSV(values []int) string {
 	return strings.Join(out, ",")
 }
 
+// doMatchLabTorrent matches a torrent and each of its video files, and saves the
+// result. Any failed request fails the whole torrent: a partial result would look
+// like a no-match.
 func doMatchLabTorrent(ctx context.Context, t torrent_info.TorrentInfo, files torrent_stream.Files, fileRevision int64) error {
 	whole, err := matchlab.Default.Match(ctx, t.TorrentTitle)
 	if err != nil {

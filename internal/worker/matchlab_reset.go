@@ -108,6 +108,7 @@ func StartMatchLabReset(includeParsing bool) (MatchLabResetStatus, error) {
 	}, nil
 }
 
+// runMatchLabReset runs the reset, and keeps its status and heartbeat in the job log.
 func runMatchLabReset(id string, data matchLabResetData, lock db.AdvisoryLock) {
 	defer func() {
 		if !lock.ReleaseAll() {

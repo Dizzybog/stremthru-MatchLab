@@ -57,6 +57,7 @@ type TorrentPurgeStatus struct {
 	Since time.Time `json:"since,omitzero"`
 }
 
+// torrentPurgeData is the job log payload of a run.
 type torrentPurgeData struct {
 	Trigger string                    `json:"trigger"`
 	Options torrent_info.PurgeOptions `json:"options"`
@@ -69,6 +70,7 @@ var torrentPurgeState struct {
 	active bool
 }
 
+// IsTorrentPurgeDaily reports whether the daily purge is on. It is off by default.
 func IsTorrentPurgeDaily() (bool, error) {
 	daily := false
 	err := torrentPurgeSettings.GetValue("daily", &daily)
@@ -195,6 +197,8 @@ func StartTorrentPurge(trigger string) (TorrentPurgeStatus, error) {
 	return TorrentPurgeStatus{ID: id, Status: "started", Trigger: trigger, UpdatedAt: time.Now().UTC(), Options: opts, Since: data.Since}, nil
 }
 
+// runTorrentPurge runs the purge, keeps its status in the job log, and moves the
+// cursor of the daily run when it completes.
 func runTorrentPurge(id string, data torrentPurgeData, started time.Time, lock db.AdvisoryLock) {
 	defer func() {
 		if !lock.ReleaseAll() {

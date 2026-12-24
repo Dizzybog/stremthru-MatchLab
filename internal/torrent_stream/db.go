@@ -435,10 +435,12 @@ func InvalidateFilesByHash(hash string) { filesByHashCache.Remove(filesByHashCac
 // potentially hundreds of thousands of cached torrent file lists.
 var filesByHashCacheGeneration atomic.Uint64
 
+// filesByHashCacheKey carries the generation, so raising it drops every entry.
 func filesByHashCacheKey(hash string) string {
 	return strconv.FormatUint(filesByHashCacheGeneration.Load(), 10) + ":" + hash
 }
 
+// InvalidateAllFiles makes every cached file list unreachable.
 func InvalidateAllFiles() { filesByHashCacheGeneration.Add(1) }
 
 var filesByHashCache = cache.NewCache[Files](&cache.CacheConfig{

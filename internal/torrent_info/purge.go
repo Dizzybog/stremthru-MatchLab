@@ -33,6 +33,7 @@ type PurgeStats struct {
 // PurgeMinSize is the size under which TooSmall removes a torrent.
 const PurgeMinSize = 15 * 1024 * 1024
 
+// purgeBatchSize is how many rows a scan reads per batch.
 var purgeBatchSize = 500
 
 // purgePause spaces batches out, so a purge never holds the database
@@ -135,14 +136,16 @@ func hashScan(query string) purgeScan {
 }
 
 // changedScan walks the rows of table whose timestamp column is at or after
-// since, in (timestamp, hash) order, and returns their distinct hashes.
+// since, in (timestamp, hash) order, and returns their distinct hashes. The row
+// comparison resumes inside the index: rows written together share a timestamp,
+// and must not be read again for every batch.
 func changedScan(table, tsCol, hashCol string, since time.Time) purgeScan {
 	at, after := db.Timestamp{Time: since}, ""
 	query := "SELECT " + hashCol + ", " + tsCol + " FROM " + table +
-		" WHERE " + tsCol + " >= ? AND (" + tsCol + " > ? OR " + hashCol + " > ?)" +
+		" WHERE (" + tsCol + ", " + hashCol + ") > (?, ?)" +
 		" ORDER BY " + tsCol + ", " + hashCol + " LIMIT ?"
 	return func() ([]string, bool, error) {
-		rows, err := db.Query(query, at, at, after, purgeBatchSize)
+		rows, err := db.Query(query, at, after, purgeBatchSize)
 		if err != nil {
 			return nil, true, err
 		}
@@ -205,6 +208,7 @@ func purgeHashes(hashes []string, opts PurgeOptions, stream, info bool, stats *P
 	return err
 }
 
+// purgeInfo is what the TooSmall and NoMatch filters need to know of a torrent.
 type purgeInfo struct {
 	hash string
 	size int64
@@ -220,6 +224,7 @@ type purgeInfo struct {
 // quality, season or episode.
 const releaseInfoExpr = "(quality != '' OR seasons != '' OR episodes != '')"
 
+// listInfo reads the purgeInfo of the hashes that are in torrent_info.
 func listInfo(hashes []string) ([]purgeInfo, error) {
 	// MatchLab marks a tried torrent in torrent_info; the built-in IMDb mapper
 	// stores a row in imdb_torrent, with an empty tid when nothing matched.

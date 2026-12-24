@@ -340,13 +340,13 @@ func GetTypeByKitsuIds(ids []int) (map[int]AnimeIdMapType, error) {
 	return typeById, nil
 }
 
-// IsAnimeIMDBId identifies anime using the local anime ID mapping, without
-// changing the IMDb identifier or search mode. Manga and novels do not qualify.
 var isAnimeIMDBIdCache = cache.NewLRUCache[bool](&cache.CacheConfig{
 	Lifetime: 5 * time.Minute,
 	Name:     "is_anime_imdb_id",
 })
 
+// IsAnimeIMDBId identifies anime using the local anime ID mapping, without
+// changing the IMDb identifier or search mode. Manga and novels do not qualify.
 func IsAnimeIMDBId(imdbId string) (bool, error) {
 	if !strings.HasPrefix(imdbId, "tt") {
 		return false, nil
