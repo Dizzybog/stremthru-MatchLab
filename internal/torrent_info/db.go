@@ -1044,35 +1044,31 @@ func upsertFingerprint(title string, size int64, private bool) uint64 {
 	return xxh3.Hash(b)
 }
 
-var get_unparsed_query = fmt.Sprintf(
-	"SELECT %s FROM %s WHERE %s != %s LIMIT ?",
-	db.JoinColumnNames(Columns...),
-	TableName,
-	Column.TorrentTitle,
-	Column.ParserInput,
+// unparsedQuery lists torrents whose title changed since the last parse, then
+// those whose parser version matches versionCond. As one OR condition, it made
+// PostgreSQL read all of torrent_info on every run, even with nothing to parse:
+// it overestimates how many titles differ from their parser input. ORDER BY
+// created_at makes it use the partial index on unparsed torrents.
+func unparsedQuery(versionCond, extraCond string) string {
+	columns := db.JoinColumnNames(Columns...)
+	from := "SELECT " + columns + " FROM " + TableName + " WHERE "
+	return "SELECT * FROM (" + from + Column.TorrentTitle + " != " + Column.ParserInput + extraCond +
+		" ORDER BY " + Column.CreatedAt + " LIMIT ?) changed" +
+		" UNION ALL SELECT * FROM (" + from + Column.TorrentTitle + " = " + Column.ParserInput +
+		" AND " + versionCond + extraCond + " LIMIT ?) outdated LIMIT ?"
+}
+
+var get_local_reparse_query = unparsedQuery(
+	fmt.Sprintf("%s = %d", Column.ParserVersion, matchlab.ParserVersion), "",
 )
 
-var get_local_reparse_query = fmt.Sprintf(
-	"SELECT %s FROM %s WHERE %s != %s OR %s = %d LIMIT ?",
-	db.JoinColumnNames(Columns...),
-	TableName,
-	Column.TorrentTitle,
-	Column.ParserInput,
-	Column.ParserVersion,
-	matchlab.ParserVersion,
+// "< or >" instead of "!=", which cannot use the index on parser_version.
+var get_matchlab_unparsed_query = unparsedQuery(
+	fmt.Sprintf("(%s < %d OR %s > %d)", Column.ParserVersion, matchlab.ParserVersion, Column.ParserVersion, matchlab.ParserVersion),
+	" AND (matchlab_parse_retry_at IS NULL OR matchlab_parse_retry_at <= "+db.CurrentTimestamp+")",
 )
 
-var get_matchlab_unparsed_query = fmt.Sprintf(
-	"SELECT %s FROM %s WHERE (%s != %s OR %s != %d) AND (matchlab_parse_retry_at IS NULL OR matchlab_parse_retry_at <= %s) LIMIT ?",
-	db.JoinColumnNames(Columns...),
-	TableName,
-	Column.TorrentTitle,
-	Column.ParserInput,
-	Column.ParserVersion,
-	matchlab.ParserVersion,
-	db.CurrentTimestamp,
-)
-
+// GetUnparsed returns up to limit torrents to parse; 0 means 5000.
 func GetUnparsed(limit int) ([]TorrentInfo, error) {
 	if limit == 0 {
 		limit = 5000
@@ -1082,7 +1078,7 @@ func GetUnparsed(limit int) ([]TorrentInfo, error) {
 	if matchlab.Enabled() {
 		query = get_matchlab_unparsed_query
 	}
-	rows, err := db.Query(query, limit)
+	rows, err := db.Query(query, limit, limit, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1940,7 +1936,7 @@ type MatchLabResetStats struct {
 	Torrents int64 `json:"torrents"`
 }
 
-// ResetAllMatchLabMappings keeps the original programmatic error-only API.
+// ResetAllMatchLabMappings is ResetAllMatchLabMappingsWithStats without the stats.
 func ResetAllMatchLabMappings(includeParsing bool) error {
 	_, err := ResetAllMatchLabMappingsWithStats(includeParsing)
 	return err
@@ -2198,6 +2194,7 @@ func GetMatchLabPendingHashes(after string, limit int) ([]MatchLabPendingHash, s
 	return append(hashes, retries...), after, nil
 }
 
+// queryMatchLabPending reads (hash, matchlab_file_revision) rows.
 func queryMatchLabPending(query string, args ...any) ([]MatchLabPendingHash, error) {
 	rows, err := db.Query(query, args...)
 	if err != nil {
