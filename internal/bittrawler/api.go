@@ -8,6 +8,7 @@ import (
 	"github.com/MunifTanjim/stremthru/internal/request"
 )
 
+// versionResponse is the part of BitTrawler's GET /version answer used here.
 type versionResponse struct {
 	Version     string `json:"version"`
 	StoreSchema int    `json:"store_schema"`

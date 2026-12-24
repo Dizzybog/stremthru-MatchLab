@@ -42,9 +42,9 @@ INSERT INTO torrents (info_hash,name,size,created_at,category,files_count,primar
 	if err != nil || len(got) != 1 || got[0].Hash != "0102030405060708090a0b0c0d0e0f1011121314" || got[0].FilesCount != 1 {
 		t.Fatalf("first page = %+v %v", got, err)
 	}
-	// The audio row is skipped; NULL files_count reads as unknown.
+	// The audio and Other (8000) rows are skipped; NULL files_count reads as unknown.
 	got, err = GetTorrents(r, got[0].Id, 10)
-	if err != nil || len(got) != 2 || got[1].Category != 8000 || got[0].Title != "Show.S01" || got[0].FilesCount != -1 || got[0].PrimaryFile != "" {
+	if err != nil || len(got) != 1 || got[0].Title != "Show.S01" || got[0].FilesCount != -1 || got[0].PrimaryFile != "" {
 		t.Fatalf("second page = %+v %v", got, err)
 	}
 	if _, err := r.Exec("DELETE FROM torrents"); err == nil {

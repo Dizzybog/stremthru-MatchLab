@@ -22,6 +22,7 @@ var syncBittrawlerCursor = kv.NewKVStore[map[string]int64](&kv.KVStoreConfig{
 	Type: "job:sync-bittrawler:cursor",
 })
 
+// ResetSyncBittrawlerCursor makes the next run import every shard from the start.
 func ResetSyncBittrawlerCursor() error {
 	mutex.Lock()
 	defer mutex.Unlock()
@@ -53,11 +54,14 @@ func bittrawlerTorrentFiles(t *bittrawler.Torrent) ts.Files {
 	return ts.Files{file}
 }
 
+// isWhitelistedDiscFile accepts disc images, which are not video extensions.
 func isWhitelistedDiscFile(name string) bool {
 	lower := strings.ToLower(name)
 	return strings.HasSuffix(lower, ".vob") || strings.HasSuffix(lower, ".iso")
 }
 
+// InitSyncBittrawlerWorker imports new torrents shard by shard. The cursor is saved
+// after every batch, so an interrupted run continues where it stopped.
 func InitSyncBittrawlerWorker(conf *WorkerConfig) *Worker {
 	conf.Executor = func(w *Worker) error {
 		log := w.Log
