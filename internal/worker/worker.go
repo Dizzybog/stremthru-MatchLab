@@ -862,7 +862,13 @@ func InitWorkers() func() {
 		workers = append(workers, worker)
 	}
 
+	stopTorrentPurge := func() {}
+	if config.Feature.HasTorz() {
+		stopTorrentPurge = startTorrentPurgeScheduler()
+	}
+
 	return func() {
+		stopTorrentPurge()
 		for _, worker := range workers {
 			worker.scheduler.Stop()
 		}

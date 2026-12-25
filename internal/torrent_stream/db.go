@@ -838,3 +838,13 @@ func GetStats() (*Stats, error) {
 	}
 	return &stats, nil
 }
+
+// ForgetTorrents drops deleted torrents from the in-memory caches, so the next
+// Record of these files writes to the database: the write cache would
+// otherwise keep a returning torrent out.
+func ForgetTorrents(items []InsertData) {
+	for _, item := range items {
+		prevRecordCache.Remove(prevRecordCacheKey(item.Hash + ":" + item.Path))
+		filesByHashCache.Remove(item.Hash)
+	}
+}
