@@ -221,9 +221,10 @@ func (ud *UserDataStores) CheckMagnet(params *store.CheckMagnetParams, log *logg
 	missingHashes := []string{}
 
 	cmParams := &store.CheckMagnetParams{
-		Magnets:  params.Magnets,
-		ClientIP: params.ClientIP,
-		SId:      params.SId,
+		Magnets:    params.Magnets,
+		ClientIP:   params.ClientIP,
+		SId:        params.SId,
+		StatusOnly: true, // only the status is read below
 	}
 	cmParams.APIKey = firstStore.AuthToken
 	storeCode := strings.ToUpper(string(firstStore.Store.GetName().Code()))
@@ -265,9 +266,10 @@ func (ud *UserDataStores) CheckMagnet(params *store.CheckMagnetParams, log *logg
 				return
 			}
 			cmParams := &store.CheckMagnetParams{
-				Magnets:  missingHashes,
-				ClientIP: params.ClientIP,
-				SId:      params.SId,
+				Magnets:    missingHashes,
+				ClientIP:   params.ClientIP,
+				SId:        params.SId,
+				StatusOnly: true,
 			}
 			cmParams.APIKey = s.AuthToken
 			cmRes, err := s.Store.CheckMagnet(cmParams)
