@@ -197,9 +197,7 @@ func (s *SegmentsStream) startSegmentResultCollector(resultCh <-chan segmentResu
 					failIdx, failErr = result.idx, result.err
 				}
 			} else {
-				if logEnabled(logger.LevelTrace) {
-					segmentLog.Trace("segments stream - received result", "idx", result.idx, "next_expected_idx", nextIdx, "pending_count", len(pending))
-				}
+				segmentLog.Trace("segments stream - received result", "idx", result.idx, "next_expected_idx", nextIdx, "pending_count", len(pending))
 				pending[result.idx] = result.data
 			}
 
@@ -224,9 +222,7 @@ func (s *SegmentsStream) startSegmentResultCollector(resultCh <-chan segmentResu
 
 				select {
 				case s.dataChan <- data:
-					if logEnabled(logger.LevelTrace) {
-						segmentLog.Trace("segments stream - sent segment", "idx", nextIdx, "size", len(data.Body))
-					}
+					segmentLog.Trace("segments stream - sent segment", "idx", nextIdx, "size", len(data.Body))
 					nextIdx++
 				case <-s.ctx.Done():
 					return
@@ -270,8 +266,6 @@ func (s *SegmentsStream) discard(n int64) (int64, error) {
 // p is nil. It returns the bytes it moved past, and the error that ended the
 // stream only when it moved past none. The caller holds mu.
 func (s *SegmentsStream) advance(p []byte, n int64) (int64, error) {
-	trace := logEnabled(logger.LevelTrace)
-
 	var moved int64
 	for moved < n && s.readErr == nil {
 		if s.currPos < len(s.currData) {
@@ -284,15 +278,11 @@ func (s *SegmentsStream) advance(p []byte, n int64) (int64, error) {
 			continue
 		}
 
-		if trace {
-			segmentLog.Trace("segments stream - waiting for segment")
-		}
+		segmentLog.Trace("segments stream - waiting for segment")
 
 		data, ok := <-s.dataChan
 		if !ok {
-			if trace {
-				segmentLog.Trace("segments stream - no more segments", "segment_count", len(s.segments))
-			}
+			segmentLog.Trace("segments stream - no more segments", "segment_count", len(s.segments))
 			// The collector sends a fetch error before it closes dataChan,
 			// and only after every segment before the failed one. The error
 			// stays, so a later call cannot mistake it for EOF.
@@ -315,9 +305,7 @@ func (s *SegmentsStream) advance(p []byte, n int64) (int64, error) {
 			s.nextOffset = data.ByteRange.End
 		}
 
-		if trace {
-			segmentLog.Trace("segments stream - segment received", "size", len(data.Body))
-		}
+		segmentLog.Trace("segments stream - segment received", "size", len(data.Body))
 
 		s.currData = data.Body
 		s.currPos = 0

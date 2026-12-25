@@ -13,12 +13,16 @@ import (
 
 type nzbInfoListingKey struct{}
 
+// getAllNZBInfos reads every nzb_info row. Tests replace it.
+var getAllNZBInfos = nzb_info.GetAll
+
 // nzbInfoListing holds the nzb_info rows read for one request. The webdav
 // handler stats and opens a path several times per request, and a PROPFIND
 // does so for each entry it lists, so the request reads the table once.
 type nzbInfoListing struct {
-	mu    sync.Mutex
-	infos []nzb_info.NZBInfo
+	mu     sync.Mutex
+	infos  []nzb_info.NZBInfo
+	loaded bool
 }
 
 // withNZBInfoListing gives each request a listing to share between its
@@ -36,16 +40,16 @@ func withNZBInfoListing(next http.Handler) http.Handler {
 func getNZBInfos(ctx context.Context) ([]nzb_info.NZBInfo, error) {
 	listing, ok := ctx.Value(nzbInfoListingKey{}).(*nzbInfoListing)
 	if !ok {
-		return nzb_info.GetAll()
+		return getAllNZBInfos()
 	}
 	listing.mu.Lock()
 	defer listing.mu.Unlock()
-	if listing.infos == nil {
-		infos, err := nzb_info.GetAll()
+	if !listing.loaded {
+		infos, err := getAllNZBInfos()
 		if err != nil {
 			return nil, err
 		}
-		listing.infos = infos
+		listing.infos, listing.loaded = infos, true
 	}
 	return listing.infos, nil
 }

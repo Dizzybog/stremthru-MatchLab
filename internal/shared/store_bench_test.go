@@ -15,7 +15,7 @@ import (
 // benchAuthUser returns a configured user and password. Without STREMTHRU_AUTH
 // the config generates a random admin user, which is only reachable through
 // unexported fields.
-func benchAuthUser(b *testing.B) (user, password string) {
+func benchAuthUser(b testing.TB) (user, password string) {
 	v := reflect.ValueOf(config.Auth)
 	for _, field := range []string{"user_pass", "admin_pass"} {
 		m := v.FieldByName(field)
@@ -33,7 +33,7 @@ func benchAuthUser(b *testing.B) (user, password string) {
 
 const benchProxyLink = "https://download.example-debrid.com/d/ABCDEFGHIJKLMNOP/Some.Movie.Title.2024.2160p.WEB-DL.DDP5.1.Atmos.DV.HDR.H.265-GROUP.mkv"
 
-func benchProxyRequest(b *testing.B) *http.Request {
+func benchProxyRequest(b testing.TB) *http.Request {
 	r, err := http.NewRequest(http.MethodGet, "http://stremthru.example.com/stremio/wrap/abc/stream/movie/tt0111161.json", nil)
 	if err != nil {
 		b.Fatal(err)

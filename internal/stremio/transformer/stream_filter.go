@@ -120,7 +120,18 @@ func (sfb StreamFilterBlob) Parse() (*StreamFilter, error) {
 		return sf, nil
 	}
 
-	program, err := expr.Compile(
+	program, err := sfb.compile()
+	if err != nil {
+		return sf, err
+	}
+
+	sf.program = program
+	parsedFilters.add(sfb, program)
+	return sf, nil
+}
+
+func (sfb StreamFilterBlob) compile() (*vm.Program, error) {
+	return expr.Compile(
 		string(sfb),
 		expr.Env(&StreamExtractorResult{}),
 		expr.AsBool(),
@@ -135,13 +146,6 @@ func (sfb StreamFilterBlob) Parse() (*StreamFilter, error) {
 		}, new(func(string) Size)),
 		expr.Patch(ValuePatcher{}),
 	)
-	if err != nil {
-		return sf, err
-	}
-
-	sf.program = program
-	parsedFilters.add(sfb, program)
-	return sf, nil
 }
 
 func (sf *StreamFilter) IsEmpty() bool {

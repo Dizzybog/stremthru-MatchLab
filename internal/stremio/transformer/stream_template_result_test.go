@@ -46,4 +46,15 @@ func TestStreamTemplateDirectResultFields(t *testing.T) {
 	nilResult := StreamTemplateBlob{Name: "{{.Size}}", Description: "{{.Size}}"}.MustParse()
 	_, err := nilResult.Execute(&stremio.Stream{}, &StreamExtractorResult{})
 	assert.ErrorContains(t, err, "<.Size>")
+
+	failing := StreamTemplateBlob{Name: "{{.Size.Foo}}", Description: "{{$.Size.Foo}}"}.MustParse()
+	require.NotNil(t, failing.nameForResult)
+	require.NotNil(t, failing.descriptionForResult)
+	data := makeTemplateBenchData()
+	_, err = failing.Execute(&stremio.Stream{}, data)
+	assert.ErrorContains(t, err, "<.Size.Foo>")
+	assert.NotContains(t, err.Error(), ".Result")
+	_, err = StreamTemplateBlob{Name: "x", Description: "{{$.Size.Foo}}"}.MustParse().Execute(&stremio.Stream{}, data)
+	assert.ErrorContains(t, err, "<$.Size.Foo>")
+	assert.NotContains(t, err.Error(), ".Result")
 }

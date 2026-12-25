@@ -74,6 +74,17 @@ func (seb StreamExtractorBlob) Parse() (StreamExtractor, error) {
 		return se, nil
 	}
 
+	items, err := seb.parse()
+	if err != nil {
+		return se, err
+	}
+	se.items = items
+	parsedExtractors.add(seb, items)
+	return se, nil
+}
+
+func (seb StreamExtractorBlob) parse() ([]StreamExtractorPattern, error) {
+	var items []StreamExtractorPattern
 	parts := strings.Split(string(seb), "\n")
 
 	field := ""
@@ -91,19 +102,17 @@ func (seb StreamExtractorBlob) Parse() (StreamExtractor, error) {
 			re, err := regexp.Compile(part)
 			if err != nil {
 				log.Error("failed to compile regex", "regex", part, "error", err)
-				return se, err
+				return nil, err
 			}
 			pattern := StreamExtractorPattern{Regex: re}
 			if field != lastField {
 				pattern.Field = field
 				lastField = field
 			}
-			se.items = append(se.items, pattern)
+			items = append(items, pattern)
 		}
 	}
-
-	parsedExtractors.add(seb, se.items)
-	return se, nil
+	return items, nil
 }
 
 func (seb StreamExtractorBlob) MustParse() StreamExtractor {

@@ -82,9 +82,7 @@ func (d *YEncDecoder) readHeader(buf []byte) (int, error) {
 	meta := d.decoder.Meta
 	d.header = &YEncHeader{meta}
 
-	if logEnabled(logger.LevelTrace) {
-		yencLog.Trace("yenc - header parsed", "filename", meta.FileName, "file_size", meta.FileSize, "part_number", meta.PartNumber, "begin", meta.Begin(), "end", meta.End())
-	}
+	yencLog.Trace("yenc - header parsed", "filename", meta.FileName, "file_size", meta.FileSize, "part_number", meta.PartNumber, "begin", meta.Begin(), "end", meta.End())
 
 	return n, nil
 }
@@ -145,10 +143,7 @@ func (d *YEncDecodedData) ToSegmentData() SegmentData {
 // the body is decoded straight into the body buffer while at least
 // yencBufferSize bytes of it are free, and through a pooled buffer after.
 func (d *YEncDecoder) ReadAll() (*YEncDecodedData, error) {
-	trace := logEnabled(logger.LevelTrace)
-	if trace {
-		yencLog.Trace("yenc - read all started")
-	}
+	yencLog.Trace("yenc - read all started")
 
 	var scratch *[]byte
 	defer func() {
@@ -195,9 +190,7 @@ func (d *YEncDecoder) ReadAll() (*YEncDecodedData, error) {
 		}
 	}
 
-	if trace {
-		yencLog.Trace("yenc - read all done", "decoded_size", len(body))
-	}
+	yencLog.Trace("yenc - read all done", "decoded_size", len(body))
 
 	return &YEncDecodedData{
 		header: header,

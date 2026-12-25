@@ -35,8 +35,9 @@ var promotedResultFields = func() map[string]struct{} {
 // withDirectResultFields returns a copy of t whose top-level tree reads the
 // fields promoted from *ptt.Result as .Result.<Field>, or nil if t reads none.
 // It must only be executed with a non-nil *StreamExtractorResult whose Result
-// is non-nil. Successful executions render the same output as t; error
-// messages show the rewritten node (e.g. <.Result.Size>) as context.
+// is non-nil. Successful executions render the same output as t. Error
+// messages show the rewritten node (e.g. <.Result.Size>), so callers re-run t
+// on error.
 func withDirectResultFields(t *template.Template) *template.Template {
 	if t == nil || t.Tree == nil || t.Tree.Root == nil {
 		return nil

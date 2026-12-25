@@ -28,16 +28,18 @@ type ResponseContainer interface {
 	Unmarshal(res *http.Response, body []byte, v any) error
 }
 
-// largest Content-Length used to pre-size the body buffer
-const maxPresizedBodySize = 32 << 20
+// largest initial buffer taken from Content-Length; the declared length is
+// not trusted for more, the buffer grows past it as bytes arrive
+const maxPresizedBodySize = 4 << 20 // 4 MiB
 
 // ReadResponseBody reads res.Body like io.ReadAll, with the buffer pre-sized
 // from a known Content-Length to skip the intermediate growth and final copy.
 func ReadResponseBody(res *http.Response) ([]byte, error) {
 	size := res.ContentLength
-	if size <= 0 || size > maxPresizedBodySize {
+	if size <= 0 {
 		return io.ReadAll(res.Body)
 	}
+	size = min(size, maxPresizedBodySize)
 
 	// one extra byte lets the final read observe io.EOF without growing
 	b := make([]byte, 0, size+1)
