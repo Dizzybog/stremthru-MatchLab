@@ -365,14 +365,7 @@ func GetStreamsFromIndexers(reqCtx context.Context, ctx *Ctx, stremType, stremId
 				if files, ok := filesByHashes[item.Hash]; ok {
 					idToMatch := stremId
 					if idToMatch != "" {
-						for i := range files {
-							f := &files[i]
-							if f.IsVideo() {
-								if f.SId == idToMatch || f.ASId == idToMatch {
-									file = f
-								}
-							}
-						}
+						file = torrent_stream.LargestMatchingVideo(files, idToMatch)
 					}
 				}
 				fName := ""
@@ -518,14 +511,7 @@ func GetStreamsFromIndexers(reqCtx context.Context, ctx *Ctx, stremType, stremId
 						}
 					}
 					if idToMatch != "" {
-						for i := range files {
-							f := &files[i]
-							if f.IsVideo() {
-								if f.SId == idToMatch || f.ASId == idToMatch {
-									file = f
-								}
-							}
-						}
+						file = torrent_stream.LargestMatchingVideo(files, idToMatch)
 					}
 				}
 				if file != nil {
@@ -579,15 +565,7 @@ func GetStreamsForHashes(stremType, stremId string, hashes []string, nsid *torre
 				}
 			}
 			if idToMatch != "" {
-				for i := range files {
-					f := &files[i]
-					if f.IsVideo() {
-						if f.SId == idToMatch || f.ASId == idToMatch {
-							file = f
-							break
-						}
-					}
-				}
+				file = torrent_stream.LargestMatchingVideo(files, idToMatch)
 			}
 			if file == nil && !nsid.IsAnime && nsid.IsSeries() && nsid.Episode != "" {
 				for i := range files {
