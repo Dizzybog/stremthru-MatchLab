@@ -1,8 +1,12 @@
 package shared
 
 import (
+	"io"
+	"log/slog"
 	"net/http"
 	"testing"
+
+	"github.com/MunifTanjim/stremthru/internal/logger"
 )
 
 type benchDiscardResponseWriter struct {
@@ -16,6 +20,15 @@ func (w *benchDiscardResponseWriter) Write(p []byte) (int, error) { return len(p
 func (w *benchDiscardResponseWriter) WriteHeader(statusCode int) {}
 
 func BenchmarkRootServerContext(b *testing.B) {
+	// at Info level, the request log of a 200 response is disabled
+	prevDefault, prevReqLog := slog.Default(), reqLog
+	slog.SetDefault(slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	reqLog = logger.Scoped("http")
+	b.Cleanup(func() {
+		slog.SetDefault(prevDefault)
+		reqLog = prevReqLog
+	})
+
 	handler := RootServerContext(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))

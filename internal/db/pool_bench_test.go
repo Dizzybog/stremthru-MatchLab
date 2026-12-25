@@ -15,6 +15,12 @@ import (
 func openBenchSQLite(b *testing.B) *DB {
 	b.Helper()
 
+	// dsnModifiers and the dialect globals are fixed at init from the
+	// configured database URI, so a non-SQLite process cannot open SQLite here.
+	if Dialect != DBDialectSQLite {
+		b.Skip("requires the SQLite dialect")
+	}
+
 	uri, err := ParseConnectionURI("sqlite://" + filepath.Join(b.TempDir(), "bench.db"))
 	if err != nil {
 		b.Fatal(err)

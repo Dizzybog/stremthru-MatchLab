@@ -94,6 +94,8 @@ func (h *lazyHandler) WithGroup(name string) slog.Handler {
 	return h.handler().WithGroup(name)
 }
 
+// New binds args on first use, not at call time; args must not change after
+// the call.
 func New(ctx context.Context, args ...any) *Logger {
 	return &Logger{L: slog.New(&lazyHandler{base: slog.Default(), args: args}), ctx: ctx}
 }

@@ -87,7 +87,7 @@ func BenchmarkStreamExtractorBlobParse(b *testing.B) {
 		b.Run(name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, err := blob.Parse(); err != nil {
+				if _, err := blob.parse(); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -154,18 +154,19 @@ func makeTemplateBenchData() *StreamExtractorResult {
 func BenchmarkStreamTemplateBlobParse(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := StreamTemplateDefault.Blob.Parse(); err != nil {
+		if _, err := StreamTemplateDefault.Blob.parse(); err != nil {
 			b.Fatal(err)
 		}
 	}
 }
 
 func BenchmarkStreamTemplateExecute(b *testing.B) {
-	for name, tmpl := range map[string]StreamTemplate{
-		"Default":                StreamTemplate{Name: StreamTemplateDefault.Name, Description: StreamTemplateDefault.Description},
-		"DefaultNameOnly":        StreamTemplate{Name: StreamTemplateDefault.Name},
-		"DefaultDescriptionOnly": StreamTemplate{Description: StreamTemplateDefault.Description},
+	for name, blob := range map[string]StreamTemplateBlob{
+		"Default":                StreamTemplateDefault.Blob,
+		"DefaultNameOnly":        {Name: StreamTemplateDefault.Blob.Name},
+		"DefaultDescriptionOnly": {Description: StreamTemplateDefault.Blob.Description},
 	} {
+		tmpl := blob.MustParse()
 		b.Run(name, func(b *testing.B) {
 			data := makeTemplateBenchData()
 			b.ReportAllocs()
@@ -184,7 +185,7 @@ const benchStreamFilter = `Resolution >= "1080p" && Quality != "CAM" && Size < "
 func BenchmarkStreamFilterBlobParse(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := StreamFilterBlob(benchStreamFilter).Parse(); err != nil {
+		if _, err := StreamFilterBlob(benchStreamFilter).compile(); err != nil {
 			b.Fatal(err)
 		}
 	}

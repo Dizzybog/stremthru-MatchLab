@@ -27,7 +27,9 @@ func derive32ByteKey(secret string) []byte {
 var aeadBySecret sync.Map
 var aeadBySecretCount atomic.Int32
 
-// bounds the memory held for secrets that are not from the config
+// secrets are the vault secret and the configured user passwords; the cap
+// bounds the memory held for deployments with many users. The cap is
+// approximate: concurrent first-time stores can pass it by a few entries.
 const aeadBySecretMaxCount = 64
 
 func getAEAD(secret string) (cipher.AEAD, error) {

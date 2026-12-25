@@ -46,6 +46,10 @@ func (sn *StringNormalizer) Normalize(input string) string {
 	if isASCII(input) {
 		return normalizeASCII(input)
 	}
+	return sn.normalize(input)
+}
+
+func (sn *StringNormalizer) normalize(input string) string {
 	input = strings.ToLower(input)
 	input = quoteRegex.ReplaceAllLiteralString(input, "")
 	if result, _, err := transform.String(sn.t, input); err == nil {
