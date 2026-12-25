@@ -2,6 +2,7 @@ package torrent_stream
 
 import (
 	"bytes"
+	"cmp"
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
@@ -582,6 +583,13 @@ func Record(items []InsertData, discardIdx bool) error {
 	if len(items) == 0 {
 		return nil
 	}
+
+	// Rows are written, and so locked, in (hash, path) order: concurrent
+	// writers that lock the same rows in different orders deadlock.
+	items = slices.Clone(items)
+	slices.SortStableFunc(items, func(a, b InsertData) int {
+		return cmp.Or(strings.Compare(a.Hash, b.Hash), strings.Compare(a.Path, b.Path))
+	})
 
 	errs := []error{}
 	for cItems := range slices.Chunk(items, 150) {

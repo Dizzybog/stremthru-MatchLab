@@ -861,6 +861,13 @@ func Upsert(items []TorrentInfoInsertData, category TorrentInfoCategory, discard
 		return nil
 	}
 
+	// Rows are written, and so locked, in hash order: concurrent writers
+	// that lock the same rows in different orders deadlock.
+	items = slices.Clone(items)
+	slices.SortStableFunc(items, func(a, b TorrentInfoInsertData) int {
+		return strings.Compare(a.Hash, b.Hash)
+	})
+
 	streamItems := []ts.InsertData{}
 
 	errs := []error{}
