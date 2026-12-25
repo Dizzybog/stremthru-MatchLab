@@ -423,6 +423,17 @@ func buildConfigIntegrations() []ConfigDisplayIntegration {
 		})
 	}
 
+	if Integration.Bittrawler.IsEnabled() {
+		items = append(items, ConfigDisplayIntegration{
+			Name:    "bittrawler",
+			Enabled: true,
+			Settings: map[string]string{
+				"base_url": Integration.Bittrawler.BaseURL.String(),
+				"data_dir": Integration.Bittrawler.DataDir,
+			},
+		})
+	}
+
 	githubEnabled := Integration.GitHub.HasDefaultCredentials()
 	github := ConfigDisplayIntegration{
 		Name:    "github.com",

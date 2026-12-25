@@ -30,6 +30,17 @@ func (c integrationConfigBitmagnet) IsEnabled() bool {
 	return c.BaseURL != nil && c.DatabaseURI != ""
 }
 
+// integrationConfigBittrawler needs both the API, for the store schema version,
+// and the data directory the shard files are read from.
+type integrationConfigBittrawler struct {
+	BaseURL *url.URL
+	DataDir string
+}
+
+func (c integrationConfigBittrawler) IsEnabled() bool {
+	return c.BaseURL != nil && c.DataDir != ""
+}
+
 type integrationConfigLettterboxd struct {
 	ClientId      string
 	ClientSecret  string
@@ -105,6 +116,7 @@ func (c integrationConfigTVDB) IsEnabled() bool {
 type IntegrationConfig struct {
 	AniList    integrationConfigAniList
 	Bitmagnet  integrationConfigBitmagnet
+	Bittrawler integrationConfigBittrawler
 	GitHub     integrationConfigGitHub
 	Letterboxd integrationConfigLettterboxd
 	MDBList    integrationConfigMDBList
@@ -124,6 +136,14 @@ func parseIntegration() IntegrationConfig {
 		bitmagnet.BaseURL = util.MustParseURL(bitmagnetBaseUrl)
 	}
 
+	bittrawler := integrationConfigBittrawler{
+		DataDir: getEnv("STREMTHRU_INTEGRATION_BITTRAWLER_DATA_DIR"),
+	}
+
+	if bittrawlerBaseUrl := getEnv("STREMTHRU_INTEGRATION_BITTRAWLER_BASE_URL"); bittrawlerBaseUrl != "" {
+		bittrawler.BaseURL = util.MustParseURL(bittrawlerBaseUrl)
+	}
+
 	letterboxd := integrationConfigLettterboxd{
 		ClientId:     getEnv("STREMTHRU_INTEGRATION_LETTERBOXD_CLIENT_ID"),
 		ClientSecret: getEnv("STREMTHRU_INTEGRATION_LETTERBOXD_CLIENT_SECRET"),
@@ -140,7 +160,8 @@ func parseIntegration() IntegrationConfig {
 		AniList: integrationConfigAniList{
 			ListStaleTime: mustParseDuration("anilist list stale time", getEnv("STREMTHRU_INTEGRATION_ANILIST_LIST_STALE_TIME"), 15*time.Minute),
 		},
-		Bitmagnet: bitmagnet,
+		Bitmagnet:  bitmagnet,
+		Bittrawler: bittrawler,
 		GitHub: integrationConfigGitHub{
 			User:  getEnv("STREMTHRU_INTEGRATION_GITHUB_USER"),
 			Token: getEnv("STREMTHRU_INTEGRATION_GITHUB_TOKEN"),
