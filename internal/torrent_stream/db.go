@@ -63,6 +63,11 @@ func (f *File) Normalize() {
 
 type Files []File
 
+// MayHoldVideo reports false when files are known and none is a video.
+func (files Files) MayHoldVideo() bool {
+	return len(files) == 0 || slices.ContainsFunc(files, func(f File) bool { return f.IsVideo() })
+}
+
 func (files Files) Normalize() {
 	for i := range files {
 		f := &files[i]

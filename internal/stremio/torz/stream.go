@@ -570,6 +570,10 @@ func GetStreamsForHashes(stremType, stremId string, hashes []string, nsid *torre
 
 		var file *torrent_stream.File
 		if files, ok := filesByHashes[hash]; ok {
+			if !files.MayHoldVideo() {
+				log.Trace("skipping torrent: no video file", "hash", tInfo.Hash, "sid", stremId)
+				continue
+			}
 			idToMatch := stremId
 			if nsid.IsAnime {
 				if nsid.Id == "" {
