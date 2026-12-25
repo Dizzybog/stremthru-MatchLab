@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { ColumnDef, createColumnHelper } from "@tanstack/react-table";
 import {
   CheckCircle,
+  ChevronRight,
   Pencil,
   Plus,
   Power,
@@ -19,6 +20,7 @@ import {
 } from "@/api/ratelimit-config";
 import {
   TorznabIndexer,
+  TorznabIndexerSettings,
   useTorznabIndexerMutation,
   useTorznabIndexers,
 } from "@/api/vault-torznab-indexer";
@@ -38,6 +40,11 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Sheet,
@@ -264,6 +271,7 @@ function TorznabIndexerFormSheet({
   setEditItem: (item: null | TorznabIndexer) => void;
 }) {
   const [isOpen, setIsOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const rateLimitConfigs = useRateLimitConfigs();
   const rateLimitConfigOptions = useMemo(() => {
     return (rateLimitConfigs.data ?? [])?.map((config) => ({
@@ -287,6 +295,10 @@ function TorznabIndexerFormSheet({
       only_anime: editItem?.only_anime ?? false,
       rate_limit_config_id: editItem?.rate_limit_config_id ?? "",
       search_mode: editItem?.search_mode ?? "auto",
+      settings_auto_pages: editItem?.settings?.auto_pages ?? false,
+      settings_limit: String(editItem?.settings?.limit || ""),
+      settings_max_pages: String(editItem?.settings?.max_pages || ""),
+      settings_pagination: editItem?.settings?.pagination ?? false,
       type: editItem?.type ?? "jackett",
       url: editItem?.url ?? "",
     }),
@@ -295,6 +307,7 @@ function TorznabIndexerFormSheet({
       editItem?.only_anime,
       editItem?.rate_limit_config_id,
       editItem?.search_mode,
+      editItem?.settings,
       editItem?.type,
       editItem?.url,
     ],
@@ -311,6 +324,7 @@ function TorznabIndexerFormSheet({
           only_anime: value.only_anime,
           rate_limit_config_id: value.rate_limit_config_id || null,
           search_mode: value.search_mode,
+          settings: toSettings(value),
         });
         toast.success("Updated successfully!");
       } else {
@@ -320,6 +334,7 @@ function TorznabIndexerFormSheet({
           only_anime: value.only_anime,
           rate_limit_config_id: value.rate_limit_config_id || null,
           search_mode: value.search_mode,
+          settings: toSettings(value),
           type: value.type,
           url: value.url,
         });
@@ -410,6 +425,69 @@ function TorznabIndexerFormSheet({
               <form.AppField name="only_anime">
                 {(field) => <field.Checkbox label="Only Anime" />}
               </form.AppField>
+              <Collapsible onOpenChange={setAdvancedOpen} open={advancedOpen}>
+                <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-2 text-sm font-medium">
+                  <ChevronRight
+                    className={`size-4 transition-transform duration-200 ${advancedOpen ? "rotate-90" : ""}`}
+                  />
+                  Advanced Settings
+                </CollapsibleTrigger>
+                <CollapsibleContent className="flex flex-col gap-4 pt-4">
+                  <p className="text-muted-foreground text-xs">
+                    Used by background sync. Leave a field blank for the
+                    default.
+                  </p>
+                  <form.AppField name="settings_limit">
+                    {(field) => (
+                      <field.Input
+                        label="Limit (blank: indexer's own)"
+                        max={1000}
+                        min={0}
+                        type="number"
+                      />
+                    )}
+                  </form.AppField>
+                  <form.AppField name="settings_pagination">
+                    {(field) => (
+                      <field.Checkbox label="Pagination (fetch more pages with offset)" />
+                    )}
+                  </form.AppField>
+                  <form.AppField name="settings_auto_pages">
+                    {(field) => (
+                      <form.Subscribe
+                        selector={(o) => o.values.settings_pagination}
+                      >
+                        {(pagination) => (
+                          <field.Checkbox
+                            disabled={!pagination}
+                            label="Auto Max Pages (until a page is empty or brings nothing new)"
+                          />
+                        )}
+                      </form.Subscribe>
+                    )}
+                  </form.AppField>
+                  <form.AppField name="settings_max_pages">
+                    {(field) => (
+                      <form.Subscribe
+                        selector={(o) =>
+                          o.values.settings_pagination &&
+                          !o.values.settings_auto_pages
+                        }
+                      >
+                        {(enabled) => (
+                          <field.Input
+                            disabled={!enabled}
+                            label="Max Pages (default: 3)"
+                            max={10}
+                            min={0}
+                            type="number"
+                          />
+                        )}
+                      </form.Subscribe>
+                    )}
+                  </form.AppField>
+                </CollapsibleContent>
+              </Collapsible>
             </div>
           </ScrollArea>
 
@@ -422,6 +500,20 @@ function TorznabIndexerFormSheet({
       </SheetContent>
     </Sheet>
   );
+}
+
+function toSettings(value: {
+  settings_auto_pages: boolean;
+  settings_limit: string;
+  settings_max_pages: string;
+  settings_pagination: boolean;
+}): TorznabIndexerSettings {
+  return {
+    auto_pages: value.settings_pagination && value.settings_auto_pages,
+    limit: Number(value.settings_limit) || 0,
+    max_pages: Number(value.settings_max_pages) || 0,
+    pagination: value.settings_pagination,
+  };
 }
 
 export const Route = createFileRoute("/dash/torrent/torznab-indexers")({

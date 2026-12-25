@@ -66,6 +66,7 @@ type TorznabIndexer struct {
 	SearchMode        SearchMode
 	Disabled          bool
 	OnlyAnime         bool
+	Settings          db.JSONB[Settings]
 	CAt               db.Timestamp
 	UAt               db.Timestamp
 
@@ -83,6 +84,16 @@ func (rl *torznabIndexerRateLimiter) Try() (*rrl.RateLimitResult, error) {
 
 func (rl *torznabIndexerRateLimiter) Wait() error {
 	return rl.Limiter.Wait(rl.prefix)
+}
+
+// AllowPage reports whether one more search page may run now. A nil limiter
+// (no rate limit configured) always allows.
+func (rl *torznabIndexerRateLimiter) AllowPage() bool {
+	if rl == nil {
+		return true
+	}
+	result, err := rl.Try()
+	return err == nil && result.Allowed
 }
 
 func (idxr TorznabIndexer) GetRateLimiter() (*torznabIndexerRateLimiter, error) {
@@ -230,6 +241,7 @@ var Column = struct {
 	SearchMode        string
 	Disabled          string
 	OnlyAnime         string
+	Settings          string
 	CAt               string
 	UAt               string
 }{
@@ -242,6 +254,7 @@ var Column = struct {
 	SearchMode:        "search_mode",
 	Disabled:          "disabled",
 	OnlyAnime:         "only_anime",
+	Settings:          "settings",
 	CAt:               "cat",
 	UAt:               "uat",
 }
@@ -256,6 +269,7 @@ var columns = []string{
 	Column.SearchMode,
 	Column.Disabled,
 	Column.OnlyAnime,
+	Column.Settings,
 	Column.CAt,
 	Column.UAt,
 }
@@ -287,7 +301,7 @@ func GetAll() ([]TorznabIndexer, error) {
 	items := []TorznabIndexer{}
 	for rows.Next() {
 		item := TorznabIndexer{}
-		if err := rows.Scan(&item.Id, &item.Type, &item.Name, &item.URL, &item.APIKey, &item.RateLimitConfigId, &item.SearchMode, &item.Disabled, &item.OnlyAnime, &item.CAt, &item.UAt); err != nil {
+		if err := rows.Scan(&item.Id, &item.Type, &item.Name, &item.URL, &item.APIKey, &item.RateLimitConfigId, &item.SearchMode, &item.Disabled, &item.OnlyAnime, &item.Settings, &item.CAt, &item.UAt); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -313,7 +327,7 @@ func GetAllEnabled() ([]TorznabIndexer, error) {
 	items := []TorznabIndexer{}
 	for rows.Next() {
 		item := TorznabIndexer{}
-		if err := rows.Scan(&item.Id, &item.Type, &item.Name, &item.URL, &item.APIKey, &item.RateLimitConfigId, &item.SearchMode, &item.Disabled, &item.OnlyAnime, &item.CAt, &item.UAt); err != nil {
+		if err := rows.Scan(&item.Id, &item.Type, &item.Name, &item.URL, &item.APIKey, &item.RateLimitConfigId, &item.SearchMode, &item.Disabled, &item.OnlyAnime, &item.Settings, &item.CAt, &item.UAt); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -346,7 +360,7 @@ func GetById(id int64) (*TorznabIndexer, error) {
 	row := db.QueryRow(query_get_by_id, id)
 
 	item := TorznabIndexer{}
-	if err := row.Scan(&item.Id, &item.Type, &item.Name, &item.URL, &item.APIKey, &item.RateLimitConfigId, &item.SearchMode, &item.Disabled, &item.OnlyAnime, &item.CAt, &item.UAt); err != nil {
+	if err := row.Scan(&item.Id, &item.Type, &item.Name, &item.URL, &item.APIKey, &item.RateLimitConfigId, &item.SearchMode, &item.Disabled, &item.OnlyAnime, &item.Settings, &item.CAt, &item.UAt); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
@@ -366,7 +380,7 @@ func GetByURL(url string) (*TorznabIndexer, error) {
 	row := db.QueryRow(query_get_by_url, url)
 
 	item := TorznabIndexer{}
-	if err := row.Scan(&item.Id, &item.Type, &item.Name, &item.URL, &item.APIKey, &item.RateLimitConfigId, &item.SearchMode, &item.Disabled, &item.OnlyAnime, &item.CAt, &item.UAt); err != nil {
+	if err := row.Scan(&item.Id, &item.Type, &item.Name, &item.URL, &item.APIKey, &item.RateLimitConfigId, &item.SearchMode, &item.Disabled, &item.OnlyAnime, &item.Settings, &item.CAt, &item.UAt); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
@@ -376,7 +390,7 @@ func GetByURL(url string) (*TorznabIndexer, error) {
 }
 
 var query_insert = fmt.Sprintf(
-	`INSERT INTO %s (%s) VALUES (?,?,?,?,?,?,?)`,
+	`INSERT INTO %s (%s) VALUES (?,?,?,?,?,?,?,?)`,
 	TableName,
 	db.JoinColumnNames(
 		Column.Type,
@@ -386,6 +400,7 @@ var query_insert = fmt.Sprintf(
 		Column.RateLimitConfigId,
 		Column.SearchMode,
 		Column.OnlyAnime,
+		Column.Settings,
 	),
 )
 
@@ -401,6 +416,7 @@ func (i *TorznabIndexer) Insert() error {
 		i.RateLimitConfigId,
 		i.SearchMode,
 		i.OnlyAnime,
+		i.Settings,
 	)
 	if err != nil {
 		return err
@@ -424,6 +440,7 @@ var query_update = fmt.Sprintf(
 		fmt.Sprintf(`%s = ?`, Column.SearchMode),
 		fmt.Sprintf(`%s = ?`, Column.Disabled),
 		fmt.Sprintf(`%s = ?`, Column.OnlyAnime),
+		fmt.Sprintf(`%s = ?`, Column.Settings),
 		fmt.Sprintf(`%s = %s`, Column.UAt, db.CurrentTimestamp),
 	}, ", "),
 	Column.Id,
@@ -438,6 +455,7 @@ func (i *TorznabIndexer) Update() error {
 		i.SearchMode,
 		i.Disabled,
 		i.OnlyAnime,
+		i.Settings,
 		i.Id,
 	)
 	return err
