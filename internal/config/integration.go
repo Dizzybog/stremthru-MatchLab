@@ -45,6 +45,16 @@ func (c integrationConfigLettterboxd) IsPiggybacked() bool {
 	return !c.IsEnabled() && HasPeer
 }
 
+// integrationConfigMatchLab: Timeout applies to each request, and Concurrent is
+// the most requests in flight.
+type integrationConfigMatchLab struct {
+	URL        string
+	Timeout    time.Duration
+	Concurrent int
+}
+
+func (c integrationConfigMatchLab) IsEnabled() bool { return c.URL != "" }
+
 type integrationConfigMDBList struct {
 	ListStaleTime time.Duration
 }
@@ -107,6 +117,7 @@ type IntegrationConfig struct {
 	Bitmagnet  integrationConfigBitmagnet
 	GitHub     integrationConfigGitHub
 	Letterboxd integrationConfigLettterboxd
+	MatchLab   integrationConfigMatchLab
 	MDBList    integrationConfigMDBList
 	Trakt      integrationConfigTrakt
 	Kitsu      integrationConfigKitsu
@@ -146,6 +157,16 @@ func parseIntegration() IntegrationConfig {
 			Token: getEnv("STREMTHRU_INTEGRATION_GITHUB_TOKEN"),
 		},
 		Letterboxd: letterboxd,
+		MatchLab: integrationConfigMatchLab{
+			URL: func() string {
+				if value := getEnv("STREMTHRU_INTEGRATION_MATCHLAB_URL"); value != "" {
+					return value
+				}
+				return getEnv("MATCHLAB_URL")
+			}(),
+			Timeout:    mustParseDuration("MatchLab timeout", getEnv("STREMTHRU_INTEGRATION_MATCHLAB_TIMEOUT"), time.Millisecond),
+			Concurrent: util.SafeParseInt(getEnv("STREMTHRU_INTEGRATION_MATCHLAB_CONCURRENCY"), 8),
+		},
 		MDBList: integrationConfigMDBList{
 			ListStaleTime: mustParseDuration("mdblist list stale time", getEnv("STREMTHRU_INTEGRATION_MDBLIST_LIST_STALE_TIME"), 15*time.Minute),
 		},

@@ -1,6 +1,7 @@
 package torrent_info
 
 import (
+	"context"
 	"database/sql"
 	"database/sql/driver"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"github.com/MunifTanjim/stremthru/internal/config"
 	"github.com/MunifTanjim/stremthru/internal/db"
 	"github.com/MunifTanjim/stremthru/internal/imdb_torrent"
+	"github.com/MunifTanjim/stremthru/internal/matchlab"
 	ts "github.com/MunifTanjim/stremthru/internal/torrent_stream"
 	"github.com/MunifTanjim/stremthru/internal/util"
 	"github.com/MunifTanjim/stremthru/store"
@@ -254,7 +256,13 @@ func (ti *TorrentInfo) ForceParse() error {
 }
 
 func (ti *TorrentInfo) parse() error {
-	r, err := util.ParseTorrentTitle(ti.TorrentTitle)
+	var r *ptt.Result
+	var err error
+	if matchlab.Enabled() {
+		r, err = matchlab.Default.Parse(context.Background(), ti.TorrentTitle)
+	} else {
+		r, err = util.ParseTorrentTitle(ti.TorrentTitle)
+	}
 	if err != nil {
 		return err
 	}
@@ -274,6 +282,9 @@ func (ti *TorrentInfo) parse() error {
 
 	ti.ParsedAt = db.Timestamp{Time: time.Now()}
 	ti.ParserVersion = ptt.Version().Int()
+	if matchlab.Enabled() {
+		ti.ParserVersion = matchlab.ParserVersion
+	}
 	ti.ParserInput = ti.TorrentTitle
 
 	ti.Audio = r.Audio
@@ -954,20 +965,41 @@ func Upsert(items []TorrentInfoInsertData, category TorrentInfoCategory, discard
 	return errors.Join(errs...)
 }
 
-var get_unparsed_query = fmt.Sprintf(
-	"SELECT %s FROM %s WHERE %s != %s LIMIT ?",
-	db.JoinColumnNames(Columns...),
-	TableName,
-	Column.TorrentTitle,
-	Column.ParserInput,
+// unparsedQuery lists torrents whose title changed since the last parse, then
+// those whose parser version matches versionCond. As one OR condition, it made
+// PostgreSQL read all of torrent_info on every run, even with nothing to parse:
+// it overestimates how many titles differ from their parser input. ORDER BY
+// created_at makes it use the partial index on unparsed torrents.
+func unparsedQuery(versionCond, extraCond string) string {
+	columns := db.JoinColumnNames(Columns...)
+	from := "SELECT " + columns + " FROM " + TableName + " WHERE "
+	return "SELECT * FROM (" + from + Column.TorrentTitle + " != " + Column.ParserInput + extraCond +
+		" ORDER BY " + Column.CreatedAt + " LIMIT ?) changed" +
+		" UNION ALL SELECT * FROM (" + from + Column.TorrentTitle + " = " + Column.ParserInput +
+		" AND " + versionCond + extraCond + " LIMIT ?) outdated LIMIT ?"
+}
+
+var get_local_reparse_query = unparsedQuery(
+	fmt.Sprintf("%s = %d", Column.ParserVersion, matchlab.ParserVersion), "",
 )
 
+// "< or >" instead of "!=", which cannot use the index on parser_version.
+var get_matchlab_unparsed_query = unparsedQuery(
+	fmt.Sprintf("(%s < %d OR %s > %d)", Column.ParserVersion, matchlab.ParserVersion, Column.ParserVersion, matchlab.ParserVersion),
+	" AND (matchlab_parse_retry_at IS NULL OR matchlab_parse_retry_at <= "+db.CurrentTimestamp+")",
+)
+
+// GetUnparsed returns up to limit torrents to parse; 0 means 5000.
 func GetUnparsed(limit int) ([]TorrentInfo, error) {
 	if limit == 0 {
 		limit = 5000
 	}
 
-	rows, err := db.Query(get_unparsed_query, limit)
+	query := get_local_reparse_query
+	if matchlab.Enabled() {
+		query = get_matchlab_unparsed_query
+	}
+	rows, err := db.Query(query, limit, limit, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1054,7 +1086,7 @@ var query_upsert_parsed_before_values = fmt.Sprintf(
 )
 var query_upsert_parsed_values_placeholder = fmt.Sprintf("(%s)", util.RepeatJoin("?", len(Columns), ","))
 var query_upsert_parsed_on_confict = fmt.Sprintf(
-	` ON CONFLICT (%s) DO UPDATE SET (%s) = (%s), %s = %s`,
+	` ON CONFLICT (%s) DO UPDATE SET (%s) = (%s), %s = %s, matchlab_mapped_at = NULL, matchlab_retry_at = NULL, matchlab_retry_count = 0, matchlab_parse_retry_at = NULL`,
 	Column.Hash,
 	db.JoinColumnNames(upsert_parsed_on_conflict_columns...),
 	strings.Join(
@@ -1175,21 +1207,23 @@ var query_list_hashes_for_anime_by_anidb_id_from_torrent_stream = fmt.Sprintf(
 	ts.Column.ASId,
 )
 var query_list_hashes_for_anime_by_anidb_id_from_anidb_torrent = fmt.Sprintf(
-	"SELECT ato.%s FROM %s ato WHERE ato.%s = ? AND ato.%s = '%s' AND ato.%s = ?",
+	"SELECT ato.%s FROM %s ato WHERE ato.%s = ? AND ato.%s = '%s' AND (ato.%s = ? OR ato.%s = -1 OR ? = -1)",
 	anidb.TorrentColumn.Hash,
 	anidb.TorrentTableName,
 	anidb.TorrentColumn.TId,
 	anidb.TorrentColumn.SeasonType,
 	anidb.TorrentSeasonTypeAnime,
 	anidb.TorrentColumn.Season,
+	anidb.TorrentColumn.Season,
 )
 var query_list_hashes_for_anime_by_anidb_id_from_anidb_torrent_with_episode = fmt.Sprintf(
-	"SELECT ato.%s FROM %s ato WHERE ato.%s = ? AND ato.%s = '%s' AND ato.%s = ? AND (ato.%s = 0 OR ato.%s <= ?) AND (ato.%s = 0 OR ato.%s >= ?)",
+	"SELECT ato.%s FROM %s ato WHERE ato.%s = ? AND ato.%s = '%s' AND (ato.%s = ? OR ato.%s = -1 OR ? = -1) AND ((ato.eps != '' AND CONCAT(',', ato.eps, ',') LIKE ?) OR (ato.eps = '' AND (ato.%s = 0 OR ato.%s <= ?) AND (ato.%s = 0 OR ato.%s >= ?)))",
 	anidb.TorrentColumn.Hash,
 	anidb.TorrentTableName,
 	anidb.TorrentColumn.TId,
 	anidb.TorrentColumn.SeasonType,
 	anidb.TorrentSeasonTypeAnime,
+	anidb.TorrentColumn.Season,
 	anidb.TorrentColumn.Season,
 	anidb.TorrentColumn.EpisodeStart,
 	anidb.TorrentColumn.EpisodeStart,
@@ -1212,13 +1246,13 @@ func listHashesForAnimeByAniDBId(anidbId, season, episode string) ([]string, err
 		args = []any{anidbId + ":%"}
 
 		query.WriteString(query_list_hashes_for_anime_by_anidb_id_from_anidb_torrent)
-		args = append(args, anidbId, s)
+		args = append(args, anidbId, s, s)
 	} else {
 		args = []any{anidbId + ":" + episode}
 
 		ep := util.SafeParseInt(episode, -1)
 		query.WriteString(query_list_hashes_for_anime_by_anidb_id_from_anidb_torrent_with_episode)
-		args = append(args, anidbId, s, ep, ep)
+		args = append(args, anidbId, s, s, "%,"+episode+",%", ep, ep)
 	}
 	rows, err := db.Query(query.String(), args...)
 	if err != nil {
@@ -1469,14 +1503,14 @@ func ListByStremId(stremId string, excludeMissingSize bool) (*ListTorrentsData, 
 			args = make([]any, 0, 3)
 			args = append(args, nsid.Id+":%")
 			query.WriteString(query_list_hashes_for_anime_by_anidb_id_from_anidb_torrent)
-			args = append(args, nsid.Id, s)
+			args = append(args, nsid.Id, s, s)
 		} else {
 			args = make([]any, 0, 5)
 			args = append(args, nsid.Id+":"+nsid.Episode)
 
 			ep := util.SafeParseInt(nsid.Episode, -1)
 			query.WriteString(query_list_hashes_for_anime_by_anidb_id_from_anidb_torrent_with_episode)
-			args = append(args, nsid.Id, s, ep, ep)
+			args = append(args, nsid.Id, s, s, "%,"+nsid.Episode+",%", ep, ep)
 		}
 		query.WriteString(")")
 	} else {
@@ -1679,6 +1713,200 @@ func ExistsByHash(hashes []string) (map[string]bool, error) {
 		}
 	}
 	return exists, nil
+}
+
+// ResetMatchLabMappingsByHashes requeues selected hashes for the external
+// parser/matcher. Both identity families must be reset together: MatchLab owns
+// IMDb, AniDB and the file-level coordinates as one atomic mapping result.
+// Revision bumps prevent an older in-flight MatchLab response from restoring
+// pre-reset identities. Only derived metadata is changed, never file records.
+func ResetMatchLabMappingsByHashes(hashes []string, includeParsing bool) error {
+	if len(hashes) == 0 {
+		return nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	// torrent_stream rows first, then torrent_info, each in hash order: the
+	// lock order of torrent_stream.Record and the MatchLab mapping save.
+	hashes = slices.Sorted(slices.Values(hashes))
+	for chunk := range slices.Chunk(hashes, 200) {
+		cond, args := db.InStringValues(chunk)
+		if _, err = tx.Exec("UPDATE torrent_stream SET sid = '*', asid = '' WHERE h "+cond+
+			" AND (sid != '*' OR asid != '')", args...); err != nil {
+			return err
+		}
+	}
+	for chunk := range slices.Chunk(hashes, 200) {
+		cond, args := db.InStringValues(chunk)
+		query := "UPDATE torrent_info SET matchlab_mapped_at = NULL, matchlab_retry_at = NULL, matchlab_retry_count = 0, " +
+			"matchlab_parse_retry_at = NULL, matchlab_file_revision = matchlab_file_revision + 1"
+		if includeParsing {
+			query += ", parser_version = 0, parser_input = '', parsed_at = NULL"
+		}
+		if _, err = tx.Exec(query+" WHERE hash "+cond, args...); err != nil {
+			return err
+		}
+		if _, err = tx.Exec("DELETE FROM imdb_torrent WHERE hash "+cond, args...); err != nil {
+			return err
+		}
+		if _, err = tx.Exec("DELETE FROM anidb_torrent WHERE hash "+cond, args...); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	for _, hash := range hashes {
+		ts.InvalidateFilesByHash(hash)
+	}
+	return nil
+}
+
+// ResetMatchLabIdentitiesForNativeMatching clears identity data only for
+// hashes that are about to be reparsed by Go-PTT after disconnecting MatchLab.
+// Parse metadata and identity mappings are intentionally separate: a locally
+// parsed torrent must not keep MatchLab's authoritative IMDb/AniDB mappings
+// and thereby be skipped by native IMDb/AniDB matching workers.
+// The operation is transactional and bounded to the successfully parsed hashes.
+func ResetMatchLabIdentitiesForNativeMatching(hashes []string) error {
+	if len(hashes) == 0 {
+		return nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// torrent_stream rows first, then torrent_info, then the id maps, each in
+	// hash order: the lock order of the other writers of these tables.
+	hashes = slices.Sorted(slices.Values(hashes))
+	for chunk := range slices.Chunk(hashes, 200) {
+		cond, args := db.InStringValues(chunk)
+		if _, err := tx.Exec("UPDATE torrent_stream SET sid = '', asid = '' WHERE h "+cond, args...); err != nil {
+			return err
+		}
+	}
+	for chunk := range slices.Chunk(hashes, 200) {
+		cond, args := db.InStringValues(chunk)
+		if _, err := tx.Exec(
+			"UPDATE torrent_info SET matchlab_mapped_at = NULL, matchlab_retry_at = NULL, matchlab_parse_retry_at = NULL WHERE hash "+cond,
+			args...,
+		); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("DELETE FROM imdb_torrent WHERE hash "+cond, args...); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("DELETE FROM anidb_torrent WHERE hash "+cond, args...); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for _, hash := range hashes {
+		ts.InvalidateFilesByHash(hash)
+	}
+	return nil
+}
+
+// MatchLabPendingHash describes a torrent awaiting identity matching.
+// FileRevision is an optimistic lock: fresh stream data during HTTP matching
+// invalidates the in-flight snapshot and schedules a safe retry.
+type MatchLabPendingHash struct {
+	Hash         string
+	FileRevision int64
+	// Retry is set for a hash whose earlier mapping attempt failed.
+	Retry bool
+}
+
+// GetMatchLabPendingHashes returns up to limit hashes to map: never-tried
+// rows after the cursor in hash order first, then retries that are due. It
+// also returns the cursor for the next call. Restarting from the first hash
+// for every batch would walk again past every pending row that sorts before
+// the eligible ones.
+//
+// New torrents go first: with a large backlog of no-match retries, retries
+// first would fill every batch and new torrents would never be mapped.
+//
+// Each half has its own partial index (pending_unmapped, pending_retry), so
+// rows waiting for a future retry and rows already mapped are never scanned.
+// Both index predicates are IS NULL tests only: Postgres must be able to
+// prove them from the query, or it walks the whole table.
+func GetMatchLabPendingHashes(after string, limit int) ([]MatchLabPendingHash, string, error) {
+	limit = max(1, min(limit, 500))
+	hashes, err := queryMatchLabPending(
+		"SELECT hash, matchlab_file_revision FROM torrent_info "+
+			"WHERE matchlab_mapped_at IS NULL AND matchlab_retry_at IS NULL AND t_title = parser_input "+
+			"AND parser_version = ? AND hash > ? ORDER BY hash LIMIT ?",
+		matchlab.ParserVersion, after, limit,
+	)
+	if err != nil {
+		return nil, after, err
+	}
+	if len(hashes) > 0 {
+		after = hashes[len(hashes)-1].Hash
+	}
+	if len(hashes) >= limit {
+		return hashes, after, nil
+	}
+	retries, err := queryMatchLabPending(
+		"SELECT hash, matchlab_file_revision FROM torrent_info "+
+			"WHERE matchlab_mapped_at IS NULL AND matchlab_retry_at IS NOT NULL AND matchlab_retry_at <= "+db.CurrentTimestamp+
+			" AND t_title = parser_input AND parser_version = ? ORDER BY matchlab_retry_at LIMIT ?",
+		matchlab.ParserVersion, limit-len(hashes),
+	)
+	if err != nil {
+		return nil, after, err
+	}
+	for i := range retries {
+		retries[i].Retry = true
+	}
+	return append(hashes, retries...), after, nil
+}
+
+// queryMatchLabPending reads (hash, matchlab_file_revision) rows.
+func queryMatchLabPending(query string, args ...any) ([]MatchLabPendingHash, error) {
+	rows, err := db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	hashes := []MatchLabPendingHash{}
+	for rows.Next() {
+		var item MatchLabPendingHash
+		if err := rows.Scan(&item.Hash, &item.FileRevision); err != nil {
+			return nil, err
+		}
+		hashes = append(hashes, item)
+	}
+	return hashes, rows.Err()
+}
+
+// RetryMatchLabParse defers an invalid release or a temporarily failing API.
+// The title check prevents an old request from suppressing a changed title.
+func RetryMatchLabParse(hash string, title string, after time.Duration) error {
+	when := db.Timestamp{Time: time.Now().Add(after)}
+	_, err := db.Exec("UPDATE torrent_info SET matchlab_parse_retry_at = ? "+
+		"WHERE hash = ? AND t_title = ? AND (parser_version != ? OR parser_input != t_title)",
+		when, hash, title, matchlab.ParserVersion,
+	)
+	return err
+}
+
+// RetryMatchLabHash schedules retry after a transport or database error.
+// Guarding by revision avoids delaying a newer file snapshot.
+func RetryMatchLabHash(hash string, fileRevision int64, after time.Duration) error {
+	when := db.Timestamp{Time: time.Now().Add(after)}
+	_, err := db.Exec("UPDATE torrent_info SET matchlab_retry_at = ? "+
+		"WHERE hash = ? AND matchlab_file_revision = ? AND matchlab_mapped_at IS NULL",
+		when, hash, fileRevision,
+	)
+	return err
 }
 
 var query_get_imdb_unmapped_hashes = fmt.Sprintf(

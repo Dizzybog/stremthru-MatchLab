@@ -2,6 +2,15 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { api } from "@/lib/api";
 
+export type MatchLabResetStatus = {
+  error?: string;
+  id?: string;
+  include_parsing: boolean;
+  status: "done" | "failed" | "idle" | "interrupted" | "started";
+  torrents: number;
+  updated_at?: string;
+};
+
 export type WorkerDetails = Record<
   string,
   {
@@ -27,6 +36,22 @@ export type WorkerTemporaryFile = {
   path: string;
   size: string;
 };
+
+// Only the mapping worker has a reset. Polls only while one is running.
+export function useMatchLabResetStatus(workerId: string) {
+  return useQuery({
+    enabled: workerId === "map-imdb-torrent",
+    queryFn: async () => {
+      const { data } = await api<MatchLabResetStatus>(
+        `/workers/${workerId}/matchlab/reset`,
+      );
+      return data;
+    },
+    queryKey: ["/workers/{id}/matchlab/reset", workerId],
+    refetchInterval: (query) =>
+      query.state.data?.status === "started" ? 2000 : false,
+  });
+}
 
 export function useWorkerDetails() {
   return useQuery({
@@ -90,7 +115,31 @@ export function useWorkerMutation(workerId: string) {
     },
   });
 
-  return { deleteJobLog, purgeJobLogs, purgeTemporaryFiles, resetProgress };
+  const resetMatchLab = useMutation({
+    mutationFn: async (includeParsing: boolean) => {
+      const { data } = await api<MatchLabResetStatus>(
+        `/workers/${workerId}/matchlab/reset`,
+        {
+          body: { include_parsing: includeParsing },
+          method: "POST",
+        },
+      );
+      return data;
+    },
+    onSuccess: async (_, __, ___, ctx) => {
+      await ctx.client.invalidateQueries({
+        queryKey: ["/workers/{id}/matchlab/reset", workerId],
+      });
+    },
+  });
+
+  return {
+    deleteJobLog,
+    purgeJobLogs,
+    purgeTemporaryFiles,
+    resetMatchLab,
+    resetProgress,
+  };
 }
 
 export function useWorkerTemporaryFiles(workerId: string) {

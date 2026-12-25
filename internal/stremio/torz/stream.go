@@ -17,6 +17,7 @@ import (
 	"github.com/MunifTanjim/stremthru/internal/buddy"
 	"github.com/MunifTanjim/stremthru/internal/config"
 	"github.com/MunifTanjim/stremthru/internal/imdb_title"
+	"github.com/MunifTanjim/stremthru/internal/matchlab"
 	"github.com/MunifTanjim/stremthru/internal/shared"
 	stremio_shared "github.com/MunifTanjim/stremthru/internal/stremio/shared"
 	stremio_transformer "github.com/MunifTanjim/stremthru/internal/stremio/transformer"
@@ -322,6 +323,25 @@ func GetStreamsFromIndexers(reqCtx context.Context, ctx *Ctx, stremType, stremId
 	}
 
 	strn := util.NewStringNormalizer()
+	// Do not let the native parser reject an indexer result that MatchLab
+	// would recognize. Cache repeated titles within this request.
+	parsedTitles := make(map[string]*ptt.Result)
+	parseIndexerTitle := func(title string) (*ptt.Result, error) {
+		if parsed, ok := parsedTitles[title]; ok {
+			return parsed, nil
+		}
+		var parsed *ptt.Result
+		var err error
+		if matchlab.Enabled() {
+			parsed, err = matchlab.Default.Parse(reqCtx, title)
+		} else {
+			parsed, err = util.ParseTorrentTitle(title)
+		}
+		if err == nil {
+			parsedTitles[title] = parsed
+		}
+		return parsed, err
+	}
 	normalizedTitles := make([]string, len(queryMeta.titles))
 	for i, title := range queryMeta.titles {
 		normalizedTitles[i] = strn.Normalize(title)
@@ -335,10 +355,13 @@ func GetStreamsFromIndexers(reqCtx context.Context, ctx *Ctx, stremType, stremId
 			if item.HasMissingData() {
 				continue
 			}
+			if config.Feature.HasMLPremap() {
+				rememberIndexerSourceLink(ctx.sourceScope, item.Hash, item.SourceLink)
+			}
 
 			var titlePttr *ptt.Result
 			if !is_exact {
-				pttr, err := util.ParseTorrentTitle(item.Title)
+				pttr, err := parseIndexerTitle(item.Title)
 				if err != nil {
 					continue
 				}
@@ -469,7 +492,7 @@ func GetStreamsFromIndexers(reqCtx context.Context, ctx *Ctx, stremType, stremId
 			pttr := titlePttr
 			if pttr == nil {
 				var err error
-				pttr, err = util.ParseTorrentTitle(tInfo.TorrentTitle)
+				pttr, err = parseIndexerTitle(tInfo.TorrentTitle)
 				if err != nil {
 					return nil, nil, err
 				}
@@ -545,18 +568,39 @@ func GetStreamsFromIndexers(reqCtx context.Context, ctx *Ctx, stremType, stremId
 			wrappedStreams = append(wrappedStreams, wrappedStream)
 		}
 	}
-	go torrent_info.Upsert(tInfosToUpsert, torrent_info.TorrentInfoCategoryUnknown, false)
+	if config.Feature.HasMLPremap() {
+		// This is a background refresh: it is done once its results are stored.
+		if err := torrent_info.Upsert(tInfosToUpsert, torrent_info.TorrentInfoCategoryUnknown, false); err != nil {
+			return nil, nil, err
+		}
+	} else {
+		go torrent_info.Upsert(tInfosToUpsert, torrent_info.TorrentInfoCategoryUnknown, false)
+	}
 
 	return wrappedStreams, hashes, nil
 }
 
 func GetStreamsForHashes(stremType, stremId string, hashes []string, nsid *torrent_stream.NormalizedStremId) ([]WrappedStream, error) {
+	return getStreamsForHashes(stremType, stremId, hashes, nsid, false)
+}
+
+// getStreamsForHashes with showUnmatched (mlpremap only) also returns torrents
+// whose known files hold no match for the request: packs with a partial file
+// list. Their file is then picked by strem id at playback.
+func getStreamsForHashes(stremType, stremId string, hashes []string, nsid *torrent_stream.NormalizedStremId, showUnmatched bool) ([]WrappedStream, error) {
 	tInfoByHash, err := torrent_info.GetByHashes(hashes)
 	if err != nil {
 		return nil, err
 	}
 
-	filesByHashes, err := torrent_stream.GetFilesByHashes(hashes)
+	var filesByHashes map[string]torrent_stream.Files
+	var matchedFiles map[string]torrent_stream.File
+	var hidden map[string]bool
+	if config.Feature.HasMLPremap() {
+		matchedFiles, hidden, err = getPremappedFiles(stremId, hashes, nsid, showUnmatched)
+	} else {
+		filesByHashes, err = torrent_stream.GetFilesByHashes(hashes)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -589,7 +633,7 @@ func GetStreamsForHashes(stremType, stremId string, hashes []string, nsid *torre
 					}
 				}
 			}
-			if file == nil && !nsid.IsAnime && nsid.IsSeries() && nsid.Episode != "" {
+			if file == nil && !matchlab.Enabled() && !nsid.IsAnime && nsid.IsSeries() && nsid.Episode != "" {
 				for i := range files {
 					f := &files[i]
 					if f.IsVideo() {
@@ -609,6 +653,20 @@ func GetStreamsForHashes(stremType, stremId string, hashes []string, nsid *torre
 					continue
 				}
 			}
+		}
+
+		if match, ok := matchedFiles[hash]; ok {
+			file = &match
+		} else if hidden[hash] {
+			// Files exist, but none can serve this request yet.
+			log.Trace("skipping torrent: awaiting matching file mapping", "hash", tInfo.Hash, "sid", stremId)
+			continue
+		}
+
+		if matchlab.Enabled() && file == nil && nsid.IsSeries() && nsid.Episode != "" && len(filesByHashes[hash]) > 0 {
+			// A known pack may only serve a verified file/episode association.
+			// Never infer one from local filename parsing in MatchLab mode.
+			continue
 		}
 
 		pttr, err := tInfo.ToParsedResult()
@@ -720,6 +778,11 @@ func handleStream(w http.ResponseWriter, r *http.Request) {
 
 	eud := ud.GetEncoded()
 
+	if config.Feature.HasMLPremap() {
+		handlePremappedStream(w, r, ctx, ud, contentType, id, eud, filter)
+		return
+	}
+
 	pulledHashes := []string{}
 	nsid, err := torrent_stream.NormalizeStreamId(id)
 	if err == nil {
@@ -824,6 +887,16 @@ func handleStream(w http.ResponseWriter, r *http.Request) {
 
 	wrappedStreams = filterStreams(wrappedStreams, filter)
 
+	sendStreams(w, r, ctx, ud, id, eud, wrappedStreams, isCachedByHash, hasErrByStoreCode)
+}
+
+// sendStreams sorts and renders the streams: cached ones first.
+func sendStreams(
+	w http.ResponseWriter, r *http.Request, ctx *Ctx, ud *UserData, id, eud string,
+	wrappedStreams []WrappedStream, isCachedByHash map[string]string, hasErrByStoreCode map[string]struct{},
+) {
+	isP2P := ud.IsP2P()
+
 	stremio_transformer.SortStreams(wrappedStreams, ud.Sort)
 
 	streamBaseUrl := ExtractRequestBaseURL(r).JoinPath("/stremio/torz", eud, "_/strem", id)
@@ -916,7 +989,7 @@ func handleStream(w http.ResponseWriter, r *http.Request) {
 		idx++
 	}
 
-	if isP2P && !torzLazyPull {
+	if isP2P && !torzLazyPull && !config.Feature.HasMLPremap() {
 		w.Header().Set("Cache-Control", "public, max-age=7200")
 	}
 

@@ -125,7 +125,9 @@ func (sti stremThruIndexer) Search(q Query) ([]FeedItem, error) {
 	for _, imdbId := range imdbIds {
 		wg.Go(func() {
 			torznab_indexer_syncinfo.QueueJob(imdbId + sidSuffix)
-			if config.PeerFlag.Lazy {
+			if config.Feature.HasMLPremap() {
+				buddy.QueuePullTorrentsByStremId(imdbId)
+			} else if config.PeerFlag.Lazy {
 				go buddy.PullTorrentsByStremId(imdbId, "")
 			} else {
 				buddy.PullTorrentsByStremId(imdbId, "")
@@ -141,7 +143,11 @@ func (sti stremThruIndexer) Search(q Query) ([]FeedItem, error) {
 	for _, imdbId := range imdbIds {
 		wg.Go(func() {
 			stremId := imdbId + sidSuffix
-			hashes, err := torrent_info.ListHashesByStremId(stremId)
+			listHashes := torrent_info.ListHashesByStremId
+			if config.Feature.HasMLPremap() {
+				listHashes = torrent_info.ListHashesByStremIdFast
+			}
+			hashes, err := listHashes(stremId)
 			if err != nil {
 				log.Error("failed to list hashes by strem id", "error", err, "stremId", stremId)
 				return
@@ -165,7 +171,11 @@ func (sti stremThruIndexer) Search(q Query) ([]FeedItem, error) {
 		allHashes = append(allHashes, hashes...)
 	}
 
-	tInfoByHash, err := torrent_info.GetByHashes(allHashes)
+	getInfos := torrent_info.GetByHashes
+	if config.Feature.HasMLPremap() {
+		getInfos = torrent_info.GetForTorznab
+	}
+	tInfoByHash, err := getInfos(allHashes)
 	if err != nil {
 		return nil, err
 	}

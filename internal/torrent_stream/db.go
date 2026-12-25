@@ -2,6 +2,7 @@ package torrent_stream
 
 import (
 	"bytes"
+	"cmp"
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
@@ -18,6 +19,7 @@ import (
 	"github.com/MunifTanjim/stremthru/core"
 	"github.com/MunifTanjim/stremthru/internal/anime"
 	"github.com/MunifTanjim/stremthru/internal/cache"
+	"github.com/MunifTanjim/stremthru/internal/config"
 	"github.com/MunifTanjim/stremthru/internal/db"
 	"github.com/MunifTanjim/stremthru/internal/torrent_stream/media_info"
 	"github.com/MunifTanjim/stremthru/internal/util"
@@ -249,7 +251,7 @@ func cleanupFilesWithNameAsPath(hash string, files Files) {
 			continue
 		}
 
-		if f.SId != "" && f.SId != "*" {
+		if !config.Integration.MatchLab.IsEnabled() && f.SId != "" && f.SId != "*" {
 			if _, err := db.Exec(
 				fmt.Sprintf(
 					`UPDATE %s SET %s = ? WHERE %s = ? AND %s LIKE '%%/%s' AND %s IN ('','*')`,
@@ -268,7 +270,7 @@ func cleanupFilesWithNameAsPath(hash string, files Files) {
 			}
 		}
 
-		if f.ASId != "" {
+		if !config.Integration.MatchLab.IsEnabled() && f.ASId != "" {
 			if _, err := db.Exec(
 				fmt.Sprintf(
 					`UPDATE %s SET %s = ? WHERE %s = ? AND %s LIKE '%%/%s' AND %s = ''`,
@@ -373,6 +375,10 @@ func GetFile(hash string, sid string) (*File, error) {
 	return &file, nil
 }
 
+// InvalidateFilesByHash prevents stale SID/ASID data after an external
+// mapper updates torrent_stream directly in an atomic database transaction.
+func InvalidateFilesByHash(hash string) { filesByHashCache.Remove(hash) }
+
 var filesByHashCache = cache.NewCache[Files](&cache.CacheConfig{
 	Name:     "torrent_stream:files_by_hash",
 	Lifetime: 2 * time.Hour,
@@ -459,6 +465,16 @@ func TrackFiles(storeCode store.StoreCode, filesByHash map[string]Files) {
 type InsertData struct {
 	Hash string
 	File
+}
+
+// Imported file identities may come from an indexer, a debrid provider or
+// another Stremio addon. Only the MatchLab mapping transaction may own these
+// columns while the external matcher is configured.
+func normalizeImportedStreamIdentity(item *InsertData, matchLabEnabled bool) {
+	if matchLabEnabled {
+		item.SId = ""
+		item.ASId = ""
+	}
 }
 
 var record_streams_query_before_values = fmt.Sprintf(
@@ -578,10 +594,63 @@ func GetWriteCacheStats() (hit int64, miss int64) {
 	return writeCacheHitCount.Load(), writeCacheMissCount.Load()
 }
 
+// recordChunk writes one chunk and, in the same transaction, sends the
+// torrents whose files changed back to the MatchLab mapping queue. The ON
+// CONFLICT ... WHERE guard skips identical rows and RETURNING reports only
+// the rows written, so seeing an unchanged torrent again does not remap it.
+func recordChunk(query string, args []any) error {
+	return db.RetryOnBusy(func() error { return recordChunkOnce(query, args) })
+}
+
+// recordChunkOnce locks torrent_stream rows before torrent_info rows, the
+// order every transaction that writes both tables uses.
+func recordChunkOnce(query string, args []any) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	rows, err := tx.Query(query+" RETURNING "+Column.Hash, args...)
+	if err != nil {
+		return err
+	}
+	hashes := []string{}
+	for rows.Next() {
+		var hash string
+		if err := rows.Scan(&hash); err != nil {
+			rows.Close()
+			return err
+		}
+		hashes = append(hashes, hash)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	if len(hashes) > 0 {
+		slices.Sort(hashes)
+		cond, condArgs := db.InStringValues(slices.Compact(hashes))
+		if _, err := tx.Exec("UPDATE torrent_info SET matchlab_mapped_at = NULL, matchlab_retry_at = NULL, matchlab_retry_count = 0, "+
+			"matchlab_file_revision = matchlab_file_revision + 1 WHERE hash "+cond, condArgs...); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func Record(items []InsertData, discardIdx bool) error {
 	if len(items) == 0 {
 		return nil
 	}
+
+	// Rows are written, and so locked, in (hash, path) order: concurrent
+	// writers that lock the same rows in different orders deadlock.
+	items = slices.Clone(items)
+	slices.SortStableFunc(items, func(a, b InsertData) int {
+		return cmp.Or(strings.Compare(a.Hash, b.Hash), strings.Compare(a.Path, b.Path))
+	})
 
 	errs := []error{}
 	for cItems := range slices.Chunk(items, 150) {
@@ -592,6 +661,7 @@ func Record(items []InsertData, discardIdx bool) error {
 		args := make([]any, 0, count*9)
 		for i := range cItems {
 			item := &cItems[i]
+			normalizeImportedStreamIdentity(item, config.Integration.MatchLab.IsEnabled())
 			if !strings.HasPrefix(item.Path, "/") || item.Source == "mfn" {
 				count--
 				continue
@@ -643,7 +713,12 @@ func Record(items []InsertData, discardIdx bool) error {
 		if count == 0 {
 			continue
 		}
-		_, err := db.Exec(get_record_query(count), args...)
+		var err error
+		if config.Integration.MatchLab.IsEnabled() {
+			err = recordChunk(get_record_query(count), args)
+		} else {
+			_, err = db.Exec(get_record_query(count), args...)
+		}
 		if err != nil {
 			log.Error("failed partially to record", "error", err)
 			errs = append(errs, err)
@@ -710,6 +785,11 @@ var tag_strem_id_query = fmt.Sprintf(
 )
 
 func TagStremId(hash string, filepath string, sid string) {
+	if config.Integration.MatchLab.IsEnabled() {
+		// Do not persist request-derived IDs over an authoritative
+		// MatchLab no-match or independent file identity.
+		return
+	}
 	if filepath == "" {
 		return
 	}
@@ -737,6 +817,10 @@ var query_tag_anime_strem_id = fmt.Sprintf(
 )
 
 func TagAnimeStremId(hash string, filepath string, sid string) {
+	if config.Integration.MatchLab.IsEnabled() {
+		// MatchLab supplies verified AniDB coordinates for each file.
+		return
+	}
 	if filepath == "" {
 		return
 	}
