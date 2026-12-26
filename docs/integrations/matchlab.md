@@ -42,6 +42,7 @@ With MatchLab enabled:
 - **Store addon:** the movie or episode you open in your debrid library is found through MatchLab's file matches. That works even when the torrent name differs from the title (for example _Sousou no Frieren_ for _Frieren_), or when files use absolute episode numbering. Torrents MatchLab has not mapped yet are matched by name, as before.
 - **Torznab anime-only indexers** are also queued for IMDb titles that MatchLab identified as anime, with or without `+anime`.
 - **Torznab text search** (`q` without an IMDb id) asks MatchLab's `/search` for up to 5 titles, so alternate titles such as _Money Heist_ or _Shingeki no Kyojin_ are found. The native title search is used when MatchLab finds nothing, is down, or is too old to have `/search`.
+- **Indexer text search:** for indexers searched by text, MatchLab's `/search/titles` picks at most three titles per id: the main title, and the original or romanized one. Anime episodes are also searched by running number (`one piece 1089`). Live Torz results are then checked with `/match`, so such releases are kept. The local titles are used when MatchLab does not know the id, is down, or is too old to have `/search/titles`. Indexers that support IMDb ids are still searched by id only, unless their search mode is `query`.
 - **Bitmagnet** ingestion no longer waits for the local IMDb dataset sync.
 
 ## Mapping Queue

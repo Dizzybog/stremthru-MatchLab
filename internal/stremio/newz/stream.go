@@ -128,8 +128,8 @@ func GetStreamsFromIndexers(reqCtx context.Context, ctx *Ctx, stremType, stremId
 	}
 
 	strn := util.NewStringNormalizer()
-	normalizedTitles := make([]string, len(queryMeta.Titles))
-	for i, title := range queryMeta.Titles {
+	normalizedTitles := make([]string, len(queryMeta.KnownTitles))
+	for i, title := range queryMeta.KnownTitles {
 		normalizedTitles[i] = strn.Normalize(title)
 	}
 	wrappedStreams := []WrappedStream{}
