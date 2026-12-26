@@ -180,8 +180,8 @@ func (idxr *NewznabIndexer) Validate() error {
 		return fmt.Errorf("failed to fetch capabilities: %w", err)
 	}
 
-	if idxr.Name == "" && caps.Server.Title != "" {
-		idxr.Name = caps.Server.Title
+	if idxr.Name == "" && caps.Server.GetTitle() != "" {
+		idxr.Name = caps.Server.GetTitle()
 	}
 
 	return nil

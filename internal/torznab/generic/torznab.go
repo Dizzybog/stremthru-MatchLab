@@ -56,7 +56,7 @@ func (tc TorznabClient) Search(ctx context.Context, query url.Values) ([]torznab
 		}
 		t := *item.ToTorz()
 		if t.Indexer == "" {
-			t.Indexer = caps.Server.Title
+			t.Indexer = caps.Server.GetTitle()
 		}
 		if t.Indexer == "" {
 			t.Indexer = tc.GetName()
