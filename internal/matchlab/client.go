@@ -146,6 +146,50 @@ func (r Response) HasAnime() bool {
 	return r.ASIDStart != nil || r.ASIDEnd != nil
 }
 
+// Wanted is the title or episode a search was made for. AniDBId and its
+// episode are optional; Season and Episode are 0 for a movie.
+type Wanted struct {
+	IMDbId          string
+	Season, Episode int
+	AniDBId         string
+	AniDBEpisode    int
+}
+
+// Holds reports whether the release holds what was wanted. known is false
+// when the answer has no identity that can be compared with it.
+func (r Response) Holds(w Wanted) (holds, known bool) {
+	if r.SIDStart != nil && r.SIDEnd != nil && w.IMDbId != "" {
+		id, firstSeason, first, isEpisode, ok := ParseSID(*r.SIDStart)
+		_, lastSeason, last, _, endOK := ParseSID(*r.SIDEnd)
+		switch {
+		case !ok || !endOK:
+		case id != w.IMDbId:
+			known = true
+		case w.Season == 0 && w.Episode == 0:
+			return true, true
+		case isEpisode:
+			known = true
+			afterStart := w.Season > firstSeason || (w.Season == firstSeason && w.Episode >= first)
+			beforeEnd := w.Season < lastSeason || (w.Season == lastSeason && w.Episode <= last)
+			if afterStart && beforeEnd {
+				return true, true
+			}
+		}
+	}
+	if r.ASIDStart != nil && r.ASIDEnd != nil && w.AniDBId != "" {
+		id, first, ok := ParseASID(*r.ASIDStart)
+		endID, last, endOK := ParseASID(*r.ASIDEnd)
+		// A range over several works does not say which episodes it holds.
+		if ok && endOK && id == endID {
+			known = true
+			if id == w.AniDBId && (w.AniDBEpisode == 0 || (first <= w.AniDBEpisode && w.AniDBEpisode <= last)) {
+				return true, true
+			}
+		}
+	}
+	return false, known
+}
+
 // Validate rejects malformed ids and SID endpoints that are of different titles
 // or in the wrong order.
 func (r Response) Validate() error {
@@ -413,6 +457,53 @@ func (c *Client) Search(ctx context.Context, query, titleType string, year, limi
 		ids = append(ids, result.IMDbID)
 	}
 	return ids, nil
+}
+
+// SearchTitles is what to search an indexer for when only an id is known.
+type SearchTitles struct {
+	IMDbId  string   `json:"imdb_id"`
+	Titles  []string `json:"titles"`
+	Year    int      `json:"year"`
+	Type    string   `json:"type"`
+	Season  int      `json:"season"`
+	Episode int      `json:"episode"`
+	// Anime holds the numbers fansub releases use instead of a season.
+	Anime []struct {
+		Title   string `json:"title"`
+		Episode int    `json:"episode"`
+	} `json:"anime"`
+}
+
+// TitlesForIMDb and TitlesForAniDB return no titles for an unknown id. season
+// and episode are 0 when the whole title is wanted.
+func (c *Client) TitlesForIMDb(ctx context.Context, id string, season, episode int) (SearchTitles, error) {
+	input := map[string]any{"imdb_id": id}
+	if season > 0 {
+		input["season"] = season
+		if episode > 0 {
+			input["episode"] = episode
+		}
+	}
+	return c.searchTitles(ctx, input)
+}
+
+func (c *Client) TitlesForAniDB(ctx context.Context, id string, episode int) (SearchTitles, error) {
+	input := map[string]any{"anidb_id": id}
+	if episode > 0 {
+		input["episode"] = episode
+	}
+	return c.searchTitles(ctx, input)
+}
+
+func (c *Client) searchTitles(ctx context.Context, input map[string]any) (SearchTitles, error) {
+	var output SearchTitles
+	if err := c.post(ctx, "/search/titles", input, &output); err != nil {
+		return SearchTitles{}, err
+	}
+	if output.IMDbId != "" && !isIMDbID(output.IMDbId) {
+		return SearchTitles{}, permanent(fmt.Errorf("invalid MatchLab IMDb id %q", output.IMDbId))
+	}
+	return output, nil
 }
 
 // EpisodeSegment is an individually verified contiguous anime crosswalk.

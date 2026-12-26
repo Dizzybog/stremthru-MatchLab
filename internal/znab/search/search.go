@@ -1,15 +1,19 @@
 package znabsearch
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/MunifTanjim/stremthru/internal/anidb"
 	"github.com/MunifTanjim/stremthru/internal/imdb_title"
 	"github.com/MunifTanjim/stremthru/internal/logger"
+	"github.com/MunifTanjim/stremthru/internal/matchlab"
 	nznc "github.com/MunifTanjim/stremthru/internal/newznab/client"
 	"github.com/MunifTanjim/stremthru/internal/torrent_stream"
 	tznc "github.com/MunifTanjim/stremthru/internal/torznab/client"
@@ -33,9 +37,87 @@ type QueryMeta struct {
 	// IsSeries is true for an IMDb series even without a season, so a
 	// title-level id searches the whole series (all seasons and episodes).
 	IsSeries bool
+	// KnownTitles are the titles a result may carry: Titles and those of the
+	// local datasets, which are too many to search for.
+	KnownTitles []string
+	// Numbered are anime searches by running number ("one piece 1089").
+	Numbered []string
+	// IMDbId is known for an anime when MatchLab links it to one.
+	IMDbId string
 }
 
+const matchLabTitlesTimeout = 5 * time.Second
+
+// GetQueryMeta returns what to search for. MatchLab picks the few titles that
+// releases use; the local datasets are used when it is off, down, too old or
+// does not know the id.
 func GetQueryMeta(log *logger.Logger, sid string) (*QueryMeta, *torrent_stream.NormalizedStremId, error) {
+	meta, nsid, err := getLocalQueryMeta(log, sid)
+	if nsid == nil {
+		return meta, nsid, err
+	}
+	if matchlab.Enabled() && nsid.Id != "" {
+		found, mErr := getMatchLabQueryMeta(nsid)
+		if mErr != nil {
+			log.Warn("MatchLab search titles failed, using local titles", "error", mErr, "sid", sid)
+		} else if len(found.Titles) > 0 {
+			found.KnownTitles = slices.Clone(found.Titles)
+			if meta != nil {
+				found.KnownTitles = append(found.KnownTitles, meta.Titles...)
+			}
+			return found, nsid, nil
+		}
+	}
+	if meta != nil {
+		meta.KnownTitles = meta.Titles
+	}
+	return meta, nsid, err
+}
+
+func getMatchLabQueryMeta(nsid *torrent_stream.NormalizedStremId) (*QueryMeta, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), matchLabTitlesTimeout)
+	defer cancel()
+
+	episode := util.SafeParseInt(nsid.Episode, 0)
+	var found matchlab.SearchTitles
+	var err error
+	if nsid.IsAnime {
+		found, err = matchlab.Default.TitlesForAniDB(ctx, nsid.Id, episode)
+	} else {
+		found, err = matchlab.Default.TitlesForIMDb(ctx, nsid.Id, util.SafeParseInt(nsid.Season, 0), episode)
+	}
+	if err != nil {
+		return nil, err
+	}
+	meta := &QueryMeta{
+		Titles:   found.Titles,
+		Year:     found.Year,
+		IsSeries: found.Type == "series",
+		IMDbId:   found.IMDbId,
+	}
+	if !nsid.IsAnime {
+		meta.Season = util.SafeParseInt(nsid.Season, 0)
+		meta.Ep = episode
+	} else if meta.IsSeries {
+		// The first-air year of the series would hide its later parts.
+		meta.Year = 0
+		if found.Season > 0 {
+			meta.Season, meta.Ep = found.Season, found.Episode
+		}
+	}
+	for _, item := range found.Anime {
+		if item.Title == "" || item.Episode <= 0 {
+			continue
+		}
+		q := item.Title + " " + util.ZeroPadInt(item.Episode, 2)
+		if !slices.Contains(meta.Numbered, q) {
+			meta.Numbered = append(meta.Numbered, q)
+		}
+	}
+	return meta, nil
+}
+
+func getLocalQueryMeta(log *logger.Logger, sid string) (*QueryMeta, *torrent_stream.NormalizedStremId, error) {
 	nsid, err := torrent_stream.NormalizeStreamId(sid)
 	if err != nil {
 		return nil, nil, err
@@ -224,14 +306,23 @@ func BuildQueriesForTorznab(client tznc.Indexer, conf QueryBuilderConfig) (map[s
 						})
 					}
 				}
-			} else if meta.Year > 0 {
-				if !supportsYear {
+			} else {
+				if meta.Year > 0 && !supportsYear {
 					q.WriteString(" ")
 					q.WriteString(strconv.Itoa(meta.Year))
 				}
 				sid := nsid.ToClean()
 				queriesBySid[sid] = append(queriesBySid[sid], IndexerQuery{
 					Query: query.Clone().Set(znab.SearchParamQ, q.String()).Values(),
+				})
+			}
+		}
+
+		if series && nsid.Episode != "" {
+			sid := nsid.ToClean() + ":" + nsid.Season + ":" + nsid.Episode
+			for _, q := range meta.Numbered {
+				queriesBySid[sid] = append(queriesBySid[sid], IndexerQuery{
+					Query: query.Clone().Set(znab.SearchParamQ, q).Values(),
 				})
 			}
 		}

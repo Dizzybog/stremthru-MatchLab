@@ -17,6 +17,14 @@ type CapsServer struct {
 	Image     string   `xml:"image,attr,omitempty" json:"image,omitempty"`
 }
 
+// GetTitle is empty when the indexer sent no <server>, which is optional.
+func (s *CapsServer) GetTitle() string {
+	if s == nil {
+		return ""
+	}
+	return s.Title
+}
+
 type jsonCapsServer struct {
 	Attributes *CapsServer `json:"@attributes"`
 }
@@ -252,6 +260,9 @@ const (
 )
 
 func (caps Caps) getSearchingItem(t Function) *CapsSearchingItem {
+	if caps.Searching == nil {
+		return nil
+	}
 	switch t {
 	case FunctionSearch:
 		return caps.Searching.Search

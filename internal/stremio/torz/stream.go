@@ -10,13 +10,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/MunifTanjim/go-ptt"
 	"github.com/MunifTanjim/stremthru/core"
-	"github.com/MunifTanjim/stremthru/internal/anidb"
 	"github.com/MunifTanjim/stremthru/internal/buddy"
 	"github.com/MunifTanjim/stremthru/internal/config"
-	"github.com/MunifTanjim/stremthru/internal/imdb_title"
 	"github.com/MunifTanjim/stremthru/internal/matchlab"
 	"github.com/MunifTanjim/stremthru/internal/shared"
 	stremio_shared "github.com/MunifTanjim/stremthru/internal/stremio/shared"
@@ -27,6 +26,7 @@ import (
 	torznab_indexer_syncinfo "github.com/MunifTanjim/stremthru/internal/torznab/indexer/syncinfo"
 	"github.com/MunifTanjim/stremthru/internal/torznab/jackett"
 	"github.com/MunifTanjim/stremthru/internal/util"
+	znabsearch "github.com/MunifTanjim/stremthru/internal/znab/search"
 	"github.com/MunifTanjim/stremthru/store"
 	"github.com/MunifTanjim/stremthru/stremio"
 	"github.com/alitto/pond/v2"
@@ -64,12 +64,6 @@ func (s WrappedStream) GetHDR() string {
 	return strings.Join(s.R.HDR, "|")
 }
 
-type indexerSearchQueryMeta struct {
-	titles     []string
-	year       int
-	season, ep int
-}
-
 // matchesTitle reports whether parsedTitle is close to any of the query
 // titles, given already normalized with normalizer.
 func matchesTitle(normalizedTitles []string, parsedTitle string, normalizer *util.StringNormalizer) bool {
@@ -78,7 +72,8 @@ func matchesTitle(normalizedTitles []string, parsedTitle string, normalizer *uti
 	}
 	normalizedParsedTitle := normalizer.Normalize(parsedTitle)
 	for _, title := range normalizedTitles {
-		if util.LevenshteinDistanceNormalized(normalizedParsedTitle, title) < 5 {
+		// A short title must share a letter: any four letters are close to "기생충".
+		if util.LevenshteinDistanceNormalized(normalizedParsedTitle, title) < min(5, utf8.RuneCountInString(title)) {
 			return true
 		}
 	}
@@ -86,9 +81,27 @@ func matchesTitle(normalizedTitles []string, parsedTitle string, normalizer *uti
 }
 
 type indexerSearchQuery struct {
-	indexer  tznc.Indexer
-	query    *tznc.Query
-	is_exact bool
+	indexer tznc.Indexer
+	znabsearch.IndexerQuery
+}
+
+// matchReleases asks MatchLab once for each distinct title. The client bounds
+// the requests in flight. Titles it cannot answer for are left out.
+func matchReleases(ctx context.Context, titles []string) map[string]matchlab.Response {
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	matches := make(map[string]matchlab.Response, len(titles))
+	for _, title := range titles {
+		wg.Go(func() {
+			if match, err := matchlab.Default.Match(ctx, title); err == nil {
+				mu.Lock()
+				matches[title] = match
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	return matches
 }
 
 var torrentFetchPool = pond.NewPool(20)
@@ -102,140 +115,24 @@ func GetStreamsFromIndexers(reqCtx context.Context, ctx *Ctx, stremType, stremId
 
 	log := ctx.Log
 
-	nsid, err := torrent_stream.NormalizeStreamId(stremId)
+	queryMeta, nsid, err := znabsearch.GetQueryMeta(log, stremId)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	queryMeta := indexerSearchQueryMeta{titles: []string{}}
-	if nsid.IsAnime {
-		if aniEp := util.SafeParseInt(nsid.Episode, -1); aniEp != -1 {
-			tvdbMaps, err := anidb.GetTVDBEpisodeMaps(nsid.Id, false)
-			if err != nil {
-				return nil, nil, err
-			}
-			if epMap := tvdbMaps.GetByAnidbEpisode(aniEp); epMap != nil {
-				ep := epMap.GetTMDBEpisode(aniEp)
-				titles, err := anidb.GetTitlesByIds([]string{nsid.Id})
-				if err != nil {
-					return nil, nil, err
-				}
-				if len(titles) == 0 {
-					return nil, nil, errors.New("no titles found for anidb id: " + nsid.Id)
-				}
-				queryMeta.titles = make([]string, 0, len(titles))
-				queryMeta.season = epMap.TVDBSeason
-				queryMeta.ep = ep
-				seenTitle := util.NewSet[string]()
-				for i := range titles {
-					title := &titles[i]
-					if seenTitle.Has(title.Value) {
-						continue
-					}
-					seenTitle.Add(title.Value)
-					queryMeta.titles = append(queryMeta.titles, title.Value)
-					if queryMeta.year == 0 && title.Year != "" {
-						queryMeta.year = util.SafeParseInt(title.Year, 0)
-					}
-				}
-			}
-		}
-	} else {
-		it, err := imdb_title.Get(nsid.Id)
-		if err != nil {
-			return nil, nil, err
-		}
-		if it == nil {
-			return nil, nil, errors.New("imdb title not found: " + nsid.Id)
-		}
-		queryMeta.titles = append(queryMeta.titles, it.Title)
-		if it.OrigTitle != "" && it.OrigTitle != it.Title {
-			queryMeta.titles = append(queryMeta.titles, it.OrigTitle)
-		}
-		if it.Year > 0 {
-			queryMeta.year = it.Year
-		}
-		if nsid.IsSeries() {
-			queryMeta.season = util.SafeParseInt(nsid.Season, 0)
-			queryMeta.ep = util.SafeParseInt(nsid.Episode, 0)
-		}
-	}
-
 	sQueries := make([]indexerSearchQuery, 0, len(ctx.Indexers)*2)
-	for i := range ctx.Indexers {
-		indexer := ctx.Indexers[i]
-
-		query, err := indexer.NewSearchQuery(func(caps tznc.Caps) tznc.Function {
-			if nsid.IsSeries() && caps.SupportsFunction(tznc.FunctionSearchTV) {
-				return tznc.FunctionSearchTV
-			}
-			if caps.SupportsFunction(tznc.FunctionSearchMovie) {
-				return tznc.FunctionSearchMovie
-			}
-			return tznc.FunctionSearch
+	for _, indexer := range ctx.Indexers {
+		queriesBySId, err := znabsearch.BuildQueriesForTorznab(indexer, znabsearch.QueryBuilderConfig{
+			Meta: queryMeta,
+			NSId: nsid,
 		})
 		if err != nil {
 			log.Error("failed to create search query", "error", err, "indexer", indexer.GetId())
 			continue
 		}
-		query.SetLimit(-1)
-		if !nsid.IsAnime && query.IsSupported(tznc.SearchParamIMDBId) {
-			query.Set(tznc.SearchParamIMDBId, nsid.Id)
-			is_exact := !nsid.IsSeries()
-			if nsid.IsSeries() {
-				if query.IsSupported(tznc.SearchParamSeason) && nsid.Season != "" {
-					query.Set(tznc.SearchParamSeason, nsid.Season)
-					if query.IsSupported(tznc.SearchParamEp) && nsid.Episode != "" {
-						query.Set(tznc.SearchParamEp, nsid.Episode)
-						is_exact = true
-					}
-				}
-			}
-			sQueries = append(sQueries, indexerSearchQuery{
-				indexer:  indexer,
-				query:    query,
-				is_exact: is_exact,
-			})
-		} else {
-			query.SetT(tznc.FunctionSearch)
-			supportsYear := query.IsSupported(tznc.SearchParamYear)
-			if supportsYear && queryMeta.year != 0 {
-				query.Set(tznc.SearchParamYear, strconv.Itoa(queryMeta.year))
-			}
-			for _, title := range queryMeta.titles {
-				var q strings.Builder
-				q.WriteString(title)
-				if nsid.IsSeries() {
-					sQueries = append(sQueries, indexerSearchQuery{
-						indexer: indexer,
-						query:   query.Clone().Set(tznc.SearchParamQ, q.String()),
-					})
-					if queryMeta.season > 0 {
-						q.WriteString(" S")
-						q.WriteString(util.ZeroPadInt(queryMeta.season, 2))
-						if queryMeta.ep > 0 {
-							sQueries = append(sQueries, indexerSearchQuery{
-								indexer: indexer,
-								query:   query.Clone().Set(tznc.SearchParamQ, q.String()),
-							})
-							q.WriteString("E")
-							q.WriteString(util.ZeroPadInt(queryMeta.ep, 2))
-						}
-						sQueries = append(sQueries, indexerSearchQuery{
-							indexer: indexer,
-							query:   query.Clone().Set(tznc.SearchParamQ, q.String()),
-						})
-					}
-				} else if queryMeta.year > 0 {
-					if !supportsYear {
-						q.WriteString(" ")
-						q.WriteString(strconv.Itoa(queryMeta.year))
-					}
-					sQueries = append(sQueries, indexerSearchQuery{
-						indexer: indexer,
-						query:   query.Clone().Set(tznc.SearchParamQ, q.String()),
-					})
-				}
+		for _, queries := range queriesBySId {
+			for _, query := range queries {
+				sQueries = append(sQueries, indexerSearchQuery{indexer: indexer, IndexerQuery: query})
 			}
 		}
 	}
@@ -248,11 +145,11 @@ func GetStreamsFromIndexers(reqCtx context.Context, ctx *Ctx, stremType, stremId
 		go func(sq indexerSearchQuery, i int) {
 			defer wg.Done()
 			start := time.Now()
-			results[i], errs[i] = sq.indexer.Search(reqCtx, sq.query.Values())
+			results[i], errs[i] = sq.indexer.Search(reqCtx, sq.Query)
 			if errs[i] == nil {
-				log.Debug("indexer search completed", "indexer", sq.indexer.GetId(), "query", sq.query.Encode(), "duration", time.Since(start).String(), "count", len(results[i]))
+				log.Debug("indexer search completed", "indexer", sq.indexer.GetId(), "query", sq.Query.Encode(), "duration", time.Since(start).String(), "count", len(results[i]))
 			} else {
-				log.Error("indexer search failed", "error", errs[i], "indexer", sq.indexer.GetId(), "query", sq.query.Encode(), "duration", time.Since(start).String())
+				log.Error("indexer search failed", "error", errs[i], "indexer", sq.indexer.GetId(), "query", sq.Query.Encode(), "duration", time.Since(start).String())
 			}
 		}(sQueries[i], i)
 	}
@@ -326,7 +223,8 @@ func GetStreamsFromIndexers(reqCtx context.Context, ctx *Ctx, stremType, stremId
 
 	strn := util.NewStringNormalizer()
 	// Do not let the native parser reject an indexer result that MatchLab
-	// would recognize. Cache repeated titles within this request.
+	// would recognize; it only steps in when MatchLab cannot answer. Cache
+	// repeated titles within this request.
 	parsedTitles := make(map[string]*ptt.Result)
 	parseIndexerTitle := func(title string) (*ptt.Result, error) {
 		if parsed, ok := parsedTitles[title]; ok {
@@ -336,7 +234,8 @@ func GetStreamsFromIndexers(reqCtx context.Context, ctx *Ctx, stremType, stremId
 		var err error
 		if matchlab.Enabled() {
 			parsed, err = matchlab.Default.Parse(reqCtx, title)
-		} else {
+		}
+		if parsed == nil || err != nil {
 			parsed, err = util.ParseTorrentTitle(title)
 		}
 		if err == nil {
@@ -344,14 +243,37 @@ func GetStreamsFromIndexers(reqCtx context.Context, ctx *Ctx, stremType, stremId
 		}
 		return parsed, err
 	}
-	normalizedTitles := make([]string, len(queryMeta.titles))
-	for i, title := range queryMeta.titles {
+	normalizedTitles := make([]string, len(queryMeta.KnownTitles))
+	for i, title := range queryMeta.KnownTitles {
 		normalizedTitles[i] = strn.Normalize(title)
 	}
+	// MatchLab knows a release by any title and by running number, which the
+	// title and season check below rejects ("One Piece - 1089").
+	var matches map[string]matchlab.Response
+	wanted := matchlab.Wanted{IMDbId: nsid.Id, Season: queryMeta.Season, Episode: queryMeta.Ep}
+	if nsid.IsAnime {
+		wanted.IMDbId, wanted.AniDBId, wanted.AniDBEpisode = queryMeta.IMDbId, nsid.Id, util.SafeParseInt(nsid.Episode, 0)
+		if queryMeta.IsSeries && wanted.Episode == 0 && wanted.AniDBEpisode > 0 {
+			// Without a season only the AniDB episode can be compared.
+			wanted.IMDbId = ""
+		}
+	}
+	if matchlab.Enabled() {
+		titles := util.NewSet[string]()
+		for i, items := range results {
+			for j := range items {
+				if !sQueries[i].IsExact && !items[j].HasMissingData() {
+					titles.Add(items[j].Title)
+				}
+			}
+		}
+		matches = matchReleases(reqCtx, titles.ToSlice())
+	}
+
 	tInfosToUpsert := []torrent_info.TorrentItem{}
 	wrappedStreams := []WrappedStream{}
 	for i, items := range results {
-		is_exact := sQueries[i].is_exact
+		is_exact := sQueries[i].IsExact
 		for i := range items {
 			item := &items[i]
 			if item.HasMissingData() {
@@ -362,7 +284,11 @@ func GetStreamsFromIndexers(reqCtx context.Context, ctx *Ctx, stremType, stremId
 			}
 
 			var titlePttr *ptt.Result
-			if !is_exact {
+			holds, known := matches[item.Title].Holds(wanted)
+			if !is_exact && known && !holds {
+				continue
+			}
+			if !is_exact && !known {
 				pttr, err := parseIndexerTitle(item.Title)
 				if err != nil {
 					continue
@@ -372,14 +298,14 @@ func GetStreamsFromIndexers(reqCtx context.Context, ctx *Ctx, stremType, stremId
 					continue
 				}
 				if nsid.IsSeries() {
-					if !slices.Contains(pttr.Seasons, queryMeta.season) {
+					if !slices.Contains(pttr.Seasons, queryMeta.Season) {
 						continue
 					}
-					if len(pttr.Episodes) > 0 && !slices.Contains(pttr.Episodes, queryMeta.ep) {
+					if len(pttr.Episodes) > 0 && !slices.Contains(pttr.Episodes, queryMeta.Ep) {
 						continue
 					}
-				} else if queryMeta.year > 0 {
-					if pttr.Year != "" && pttr.Year != strconv.Itoa(queryMeta.year) {
+				} else if queryMeta.Year > 0 {
+					if pttr.Year != "" && pttr.Year != strconv.Itoa(queryMeta.Year) {
 						continue
 					}
 				}
@@ -408,6 +334,9 @@ func GetStreamsFromIndexers(reqCtx context.Context, ctx *Ctx, stremType, stremId
 				}
 
 				pttr, err := tInfo.ToParsedResult()
+				if err != nil {
+					pttr, err = parseIndexerTitle(tInfo.TorrentTitle)
+				}
 				if err != nil {
 					return nil, nil, err
 				}

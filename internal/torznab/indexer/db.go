@@ -193,8 +193,8 @@ func (i *TorznabIndexer) Validate() error {
 		}
 
 		if i.Name == "" {
-			if caps.Server.Title != "" {
-				i.Name = caps.Server.Title
+			if caps.Server.GetTitle() != "" {
+				i.Name = caps.Server.GetTitle()
 			} else {
 				i.Name = client.BaseURL.Host
 			}
