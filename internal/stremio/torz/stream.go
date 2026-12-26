@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/MunifTanjim/go-ptt"
 	"github.com/MunifTanjim/stremthru/core"
@@ -71,7 +72,8 @@ func matchesTitle(normalizedTitles []string, parsedTitle string, normalizer *uti
 	}
 	normalizedParsedTitle := normalizer.Normalize(parsedTitle)
 	for _, title := range normalizedTitles {
-		if util.LevenshteinDistanceNormalized(normalizedParsedTitle, title) < 5 {
+		// A short title must share a letter: any four letters are close to "기생충".
+		if util.LevenshteinDistanceNormalized(normalizedParsedTitle, title) < min(5, utf8.RuneCountInString(title)) {
 			return true
 		}
 	}

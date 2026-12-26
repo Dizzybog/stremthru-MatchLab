@@ -19,6 +19,7 @@ import (
 	"github.com/MunifTanjim/stremthru/internal/matchlab"
 	tznc "github.com/MunifTanjim/stremthru/internal/torznab/client"
 	"github.com/MunifTanjim/stremthru/internal/torznab/generic"
+	"github.com/MunifTanjim/stremthru/internal/util"
 	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/require"
 )
@@ -121,4 +122,11 @@ func TestIndexerSearchChecksReleasesWithMatchLab(t *testing.T) {
 	queries, found = search()
 	require.Equal(t, []string{"One Piece", "One Piece S22", "One Piece S22E04"}, queries)
 	require.Equal(t, []string{seasoned}, found)
+}
+
+func TestMatchesTitle(t *testing.T) {
+	strn := util.NewStringNormalizer()
+	require.True(t, matchesTitle([]string{"기생충"}, "기생충", strn))
+	require.True(t, matchesTitle([]string{"parasite"}, "Parasites", strn))
+	require.False(t, matchesTitle([]string{"기생충"}, "Dune", strn))
 }
