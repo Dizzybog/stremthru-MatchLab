@@ -1,6 +1,7 @@
 package torznab
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/MunifTanjim/stremthru/internal/config"
 	"github.com/MunifTanjim/stremthru/internal/imdb_title"
 	"github.com/MunifTanjim/stremthru/internal/imdb_torrent"
+	"github.com/MunifTanjim/stremthru/internal/matchlab"
 	"github.com/MunifTanjim/stremthru/internal/torrent_info"
 	torznab_indexer_syncinfo "github.com/MunifTanjim/stremthru/internal/torznab/indexer/syncinfo"
 	"github.com/MunifTanjim/stremthru/internal/torznab/jackett"
@@ -81,6 +83,31 @@ func toFeedItem(tInfo torrent_info.TorrentInfo, imdbId string) FeedItem {
 	return item
 }
 
+// searchTitleIds finds the IMDb titles a text query may mean. MatchLab knows the
+// alternate titles that imdb_title lacks; the native search covers its misses and
+// a server that is down or too old to have /search.
+func searchTitleIds(q Query, limit int) ([]string, error) {
+	category, matchlabType := imdb_title.SearchTitleTypeUnknown, ""
+	hasMovieCat, hasTvCat := q.HasMovies(), q.HasTVShows()
+	if hasMovieCat && !hasTvCat {
+		category, matchlabType = imdb_title.SearchTitleTypeMovie, "movie"
+	} else if !hasMovieCat && hasTvCat {
+		category, matchlabType = imdb_title.SearchTitleTypeShow, "series"
+	}
+
+	if matchlab.Enabled() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		ids, err := matchlab.Default.Search(ctx, q.Q, matchlabType, q.Year, limit)
+		if err != nil {
+			log.Warn("MatchLab title search failed, using native search", "error", err, "q", q.Q)
+		} else if len(ids) > 0 {
+			return ids, nil
+		}
+	}
+	return imdb_title.SearchIds(q.Q, category, q.Year, false, limit)
+}
+
 func (sti stremThruIndexer) Search(q Query) ([]FeedItem, error) {
 	imdbIds := []string{}
 
@@ -97,14 +124,7 @@ func (sti stremThruIndexer) Search(q Query) ([]FeedItem, error) {
 			imdbIds = append(imdbIds, lastMappedIMDBIdCached.imdbId)
 		}
 	} else if q.IMDBId == "" && q.Q != "" {
-		category := imdb_title.SearchTitleTypeUnknown
-		hasMovieCat, hasTvCat := q.HasMovies(), q.HasTVShows()
-		if hasMovieCat && !hasTvCat {
-			category = imdb_title.SearchTitleTypeMovie
-		} else if !hasMovieCat && hasTvCat {
-			category = imdb_title.SearchTitleTypeShow
-		}
-		ids, err := imdb_title.SearchIds(q.Q, category, q.Year, false, 5)
+		ids, err := searchTitleIds(q, 5)
 		if err != nil {
 			return nil, err
 		}

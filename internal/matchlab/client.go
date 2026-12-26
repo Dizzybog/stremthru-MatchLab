@@ -322,11 +322,15 @@ func IsPermanent(err error) bool { return errors.Is(err, ErrPermanent) }
 // request posts the title to endpoint and decodes the answer into output. Errors
 // that a retry cannot fix are marked permanent.
 func (c *Client) request(ctx context.Context, endpoint, title string, output any) error {
-	if c == nil {
-		return errors.New("MatchLab is not configured")
-	}
 	if !utf8.ValidString(title) || len(title) > 16384 {
 		return permanent(errors.New("invalid or oversized MatchLab title"))
+	}
+	return c.post(ctx, endpoint, map[string]string{"title": title}, output)
+}
+
+func (c *Client) post(ctx context.Context, endpoint string, input, output any) error {
+	if c == nil {
+		return errors.New("MatchLab is not configured")
 	}
 	select {
 	case c.slots <- struct{}{}:
@@ -336,7 +340,7 @@ func (c *Client) request(ctx context.Context, endpoint, title string, output any
 	}
 	u := *c.base
 	u.Path += endpoint
-	body, err := json.Marshal(map[string]string{"title": title})
+	body, err := json.Marshal(input)
 	if err != nil {
 		return err
 	}
@@ -381,6 +385,34 @@ func (c *Client) Match(ctx context.Context, title string) (Response, error) {
 		return result, permanent(err)
 	}
 	return result, nil
+}
+
+// Search returns the IMDb ids a free-text search may mean, best first.
+// titleType is "movie", "series" or empty for both; year 0 means unknown.
+func (c *Client) Search(ctx context.Context, query, titleType string, year, limit int) ([]string, error) {
+	input := map[string]any{"query": query, "limit": limit}
+	if titleType != "" {
+		input["type"] = titleType
+	}
+	if year != 0 {
+		input["year"] = year
+	}
+	var output struct {
+		Results []struct {
+			IMDbID string `json:"imdb_id"`
+		} `json:"results"`
+	}
+	if err := c.post(ctx, "/search", input, &output); err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(output.Results))
+	for _, result := range output.Results {
+		if !isIMDbID(result.IMDbID) {
+			return nil, permanent(fmt.Errorf("invalid MatchLab IMDb id %q", result.IMDbID))
+		}
+		ids = append(ids, result.IMDbID)
+	}
+	return ids, nil
 }
 
 // EpisodeSegment is an individually verified contiguous anime crosswalk.
