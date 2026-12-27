@@ -353,13 +353,11 @@ func UnwrapProxyLinkToken(encodedToken string) (user string, link string, header
 		}
 	}
 
-	if expiresAt == nil {
-		proxyLinkTokenCache.Add(encodedToken, *proxyLink)
-	} else if lifetime := time.Until(expiresAt.Time); lifetime >= proxyLinkTokenCacheLifetime {
-		proxyLinkTokenCache.Add(encodedToken, *proxyLink)
-	} else if lifetime >= time.Second {
-		// cached entry must not outlive the token. shorter ttl is not cached,
-		// redis cache replaces a ttl below a second with its default.
+	lifetime := proxyLinkTokenCacheLifetime
+	if expiresAt != nil {
+		lifetime = min(lifetime, time.Until(expiresAt.Time))
+	}
+	if lifetime > 0 {
 		proxyLinkTokenCache.AddWithLifetime(encodedToken, *proxyLink, lifetime)
 	}
 

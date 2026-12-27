@@ -122,11 +122,7 @@ func TestPool_Acquire_HealthCheckFailed(t *testing.T) {
 	// The server answers the first DATE, and fails every one after.
 	server.SetResponse("DATE", "500 Command not recognized")
 	server.Start(t)
-	pool, err := NewPool(&PoolConfig{
-		ConnectionConfig: ConnectionConfig{Host: server.Host(), Port: server.Port()},
-		MaxSize:          1,
-	})
-	require.NoError(t, err)
+	pool := nntptest.NewPool(t, server, &PoolConfig{MaxSize: 1})
 
 	conn, err := pool.Acquire(t.Context())
 	require.NoError(t, err)

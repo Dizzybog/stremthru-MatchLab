@@ -51,10 +51,18 @@ func TestFastTorzLookupOnlyFetchesMappedFileAndFeedColumns(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, present[hash])
 
+	// The feed sorts by season and episode.
+	_, err = db.Exec("UPDATE torrent_info SET seasons = '1', episodes = '1,2', parser_version = 3, parser_input = t_title WHERE hash = ?", hash)
+	require.NoError(t, err)
+
 	feed, err := GetForTorznab([]string{hash})
 	require.NoError(t, err)
 	require.Contains(t, feed, hash)
 	require.Equal(t, movie.TorrentTitle, feed[hash].TorrentTitle)
 	require.Equal(t, movie.Seeders, feed[hash].Seeders)
 	require.Equal(t, movie.Leechers, feed[hash].Leechers)
+	require.Equal(t, CommaSeperatedInt{1}, feed[hash].Seasons)
+	require.Equal(t, CommaSeperatedInt{1, 2}, feed[hash].Episodes)
+	require.Equal(t, 3, feed[hash].ParserVersion)
+	require.True(t, feed[hash].IsParsed())
 }

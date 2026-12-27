@@ -65,6 +65,19 @@ func (l *LetterboxdList) HasUnfetchedItems() bool {
 	return l.ItemCount > fetchedItemCount && fetchedItemCount < MAX_LIST_ITEM_COUNT
 }
 
+// IsSyncedAt reports whether the stored list is complete at the given source version.
+func (l *LetterboxdList) IsSyncedAt(version int64) bool {
+	return version == l.Version && !l.HasUnfetchedItems()
+}
+
+func CountDistinctItems(items []LetterboxdItem) int {
+	ids := util.NewSet[string]()
+	for i := range items {
+		ids.Add(items[i].Id)
+	}
+	return ids.Size()
+}
+
 var ListColumn = struct {
 	Id          string
 	UserId      string
@@ -315,6 +328,22 @@ var query_upsert_list = fmt.Sprintf(
 		fmt.Sprintf(`%s = EXCLUDED.%s`, ListColumn.UpdatedAt, ListColumn.UpdatedAt),
 	}, ", "),
 )
+
+var query_touch_list = fmt.Sprintf(
+	`UPDATE %s SET %s = ? WHERE %s = ?`,
+	ListTableName,
+	ListColumn.UpdatedAt,
+	ListColumn.Id,
+)
+
+func TouchList(list *LetterboxdList) error {
+	updatedAt := db.Timestamp{Time: time.Now()}
+	if _, err := db.Exec(query_touch_list, updatedAt, list.Id); err != nil {
+		return err
+	}
+	list.UpdatedAt = updatedAt
+	return nil
+}
 
 func UpsertList(list *LetterboxdList) (err error) {
 	tx, err := db.Begin()
