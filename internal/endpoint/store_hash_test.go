@@ -17,28 +17,30 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// upperHashStore answers with uppercase hashes, as a store API may.
+const (
+	testHash  = "abababababababababababababababababababab"
+	testTitle = "Some.Movie.2024.1080p"
+)
+
+// upperHashStore answers with uppercase hashes, as a store API may. It is
+// EasyDebrid, whose listed magnets are not recorded into torrent_info.
 type upperHashStore struct {
 	store.Store
-	hash string
 }
 
 func (s upperHashStore) GetName() store.StoreName {
-	// not a store whose listed magnets are recorded into torrent_info
 	return store.StoreNameEasyDebrid
 }
 
 func (s upperHashStore) CheckMagnet(params *store.CheckMagnetParams) (*store.CheckMagnetData, error) {
-	return &store.CheckMagnetData{Items: []store.CheckMagnetDataItem{{Hash: s.hash, Status: store.MagnetStatusCached}}}, nil
+	return &store.CheckMagnetData{Items: []store.CheckMagnetDataItem{{Hash: strings.ToUpper(testHash), Status: store.MagnetStatusCached}}}, nil
 }
 
 func (s upperHashStore) ListMagnets(params *store.ListMagnetsParams) (*store.ListMagnetsData, error) {
-	return &store.ListMagnetsData{Items: []store.ListMagnetsDataItem{{Id: "1", Hash: s.hash}}, TotalItems: 1}, nil
+	return &store.ListMagnetsData{Items: []store.ListMagnetsDataItem{{Id: "1", Hash: strings.ToUpper(testHash)}}, TotalItems: 1}, nil
 }
 
-// setupStoreHashTest returns a store context whose store answers with the
-// uppercase form of hash, and records hash in torrent_info.
-func setupStoreHashTest(t *testing.T) (*storecontext.Context, string) {
+func setupStoreHashTest(t *testing.T) *storecontext.Context {
 	t.Helper()
 
 	sqlDB, err := sql.Open("sqlite3", ":memory:")
@@ -49,34 +51,38 @@ func setupStoreHashTest(t *testing.T) (*storecontext.Context, string) {
 	require.NoError(t, goose.Up(sqlDB, "../../migrations/sqlite"))
 	db.SetForTesting(sqlDB, t.Cleanup)
 
-	hash := strings.Repeat("ab", 20)
-	_, err = db.Exec("INSERT INTO torrent_info (hash, t_title, src) VALUES (?, ?, ?)", hash, "Some.Movie.2024.1080p", "tio")
+	_, err = db.Exec("INSERT INTO torrent_info (hash, t_title, src) VALUES (?, ?, ?)", testHash, testTitle, "tio")
 	require.NoError(t, err)
 
-	return &storecontext.Context{Store: upperHashStore{hash: strings.ToUpper(hash)}}, hash
+	return &storecontext.Context{Store: upperHashStore{}}
 }
 
-func newStoreHashRequest(target string) *http.Request {
-	r := httptest.NewRequest(http.MethodGet, target, nil)
+func newStoreHashRequest() *http.Request {
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	return server.SetReqCtx(r, &server.ReqCtx{Log: logger.Scoped("test")})
 }
 
 func TestCheckMagnetLowercasesHashes(t *testing.T) {
-	ctx, hash := setupStoreHashTest(t)
+	ctx := setupStoreHashTest(t)
 
-	data, err := checkMagnet(newStoreHashRequest("/v0/store/magnets/check"), ctx, []string{hash}, "", false)
-	require.NoError(t, err)
-	require.Len(t, data.Items, 1)
-	assert.Equal(t, hash, data.Items[0].Hash)
-	// the torrent name is looked up by the lowercase hash
-	assert.Equal(t, "Some.Movie.2024.1080p", data.Items[0].Name)
+	for _, input := range []string{
+		testHash,
+		strings.ToUpper(testHash),
+		"magnet:?xt=urn:btih:" + strings.ToUpper(testHash) + "&dn=x",
+	} {
+		data, err := checkMagnet(newStoreHashRequest(), ctx, []string{input}, "", false)
+		require.NoError(t, err)
+		require.Len(t, data.Items, 1)
+		assert.Equal(t, testHash, data.Items[0].Hash, input)
+		assert.Equal(t, testTitle, data.Items[0].Name, input)
+	}
 }
 
 func TestListMagnetsLowercasesHashes(t *testing.T) {
-	ctx, hash := setupStoreHashTest(t)
+	ctx := setupStoreHashTest(t)
 
-	data, err := listMagnets(ctx, newStoreHashRequest("/v0/store/magnets"))
+	data, err := listMagnets(ctx, newStoreHashRequest())
 	require.NoError(t, err)
 	require.Len(t, data.Items, 1)
-	assert.Equal(t, hash, data.Items[0].Hash)
+	assert.Equal(t, testHash, data.Items[0].Hash)
 }

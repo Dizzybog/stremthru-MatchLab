@@ -52,9 +52,6 @@ func (c *PoolConfig) setDefaults() {
 	if c.ReconnectDelay <= 0 {
 		c.ReconnectDelay = 1 * time.Minute
 	}
-	// Set here, before connections are made concurrently, so that Connect
-	// only reads them.
-	c.ConnectionConfig.setDefaults()
 }
 
 type PoolState string
@@ -85,9 +82,6 @@ type Pool struct {
 }
 
 func (p *Pool) Id() string {
-	if p.id == "" {
-		p.id = p.config.Id()
-	}
 	return p.id
 }
 
@@ -354,25 +348,18 @@ func (p *Pool) acquire(ctx context.Context, forceHealthCheck bool) (*PooledConne
 			p.Log.Trace("Acquire - connection acquired", "provider", p.Id())
 			return conn, nil
 		} else {
+			if conn != nil {
+				conn.Destroy()
+			}
 			// The caller's context ended: no failure of the provider, even
 			// when the error looks like one (DeadlineExceeded is a net.Error).
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				if conn != nil {
-					conn.Destroy()
-				}
 				return nil, ctxErr
 			}
 			if isConnectionError(err) {
 				p.Log.Trace("Acquire - connection error, retrying", "error", err, "attempt", attempt+1)
-				if conn != nil {
-					conn.Destroy()
-				}
 				errs = append(errs, err)
 				continue
-			}
-			if conn != nil {
-				// It failed the health check.
-				conn.Destroy()
 			}
 			if errors.Is(err, context.Canceled) {
 				return nil, err

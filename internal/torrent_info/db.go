@@ -714,7 +714,8 @@ func GetForTorznab(hashes []string) (map[string]TorrentInfo, error) {
 	for chunk := range slices.Chunk(hashes, 400) {
 		cond, args := db.InStringValues(chunk)
 		query := `SELECT hash,t_title,category,audio,channels,codec,"group",languages,
-			leechers,created_at,resolution,seeders,site,size,year,indexer,private
+			leechers,created_at,resolution,seeders,site,size,year,indexer,private,
+			seasons,episodes,parser_version,parser_input
 			FROM torrent_info WHERE hash ` + cond
 		rows, err := db.Query(query, args...)
 		if err != nil {
@@ -727,6 +728,7 @@ func GetForTorznab(hashes []string) (map[string]TorrentInfo, error) {
 				&item.Channels, &item.Codec, &item.Group, &item.Languages,
 				&item.Leechers, &item.CreatedAt, &item.Resolution, &item.Seeders,
 				&item.Site, &item.Size, &item.Year, &item.Indexer, &item.Private,
+				&item.Seasons, &item.Episodes, &item.ParserVersion, &item.ParserInput,
 			); err != nil {
 				rows.Close()
 				return nil, err
@@ -1543,9 +1545,8 @@ func ListHashesByStremId(stremId string) ([]string, error) {
 			args = append(args, stremId, stremId+":%", parts[0], "%,"+parts[1]+",%", "%")
 		}
 	} else {
-		args = make([]any, 0, 3)
 		query += query_list_hashes_by_stremid_from_torrent_stream + " UNION " + query_list_hashes_by_stremid_from_imdb_torrent
-		args = append(args, stremId, stremId+":%", stremId)
+		args = []any{stremId, stremId + ":%", stremId}
 	}
 
 	rows, err := db.Query(query, args...)

@@ -8,10 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MunifTanjim/stremthru/core"
 	"github.com/MunifTanjim/stremthru/internal/config"
 	"github.com/MunifTanjim/stremthru/internal/server"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -44,16 +42,12 @@ func TestUnwrapProxyLinkTokenCachedEntryRespectsExpiry(t *testing.T) {
 	require.NoError(t, err)
 	token, _, _ := strings.Cut(strings.TrimPrefix(proxyLink, "http://stremthru.example.com/v0/proxy/"), "/")
 
-	claims := &core.JWTClaims[proxyLinkTokenData]{}
-	_, _, err = jwt.NewParser().ParseUnverified(token, claims)
-	require.NoError(t, err)
-	require.NotNil(t, claims.ExpiresAt)
-
 	_, gotLink, _, _, err := UnwrapProxyLinkToken(token)
 	require.NoError(t, err)
 	require.Equal(t, link, gotLink)
 
-	time.Sleep(time.Until(claims.ExpiresAt.Time) + 50*time.Millisecond)
+	// exp is truncated to the second, so it is at most 2s from now
+	time.Sleep(2*time.Second + 50*time.Millisecond)
 
 	_, gotLink, _, _, err = UnwrapProxyLinkToken(token)
 	assert.Error(t, err, "expired token must not be served from cache")

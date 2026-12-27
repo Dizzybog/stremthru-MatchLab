@@ -15,6 +15,7 @@ import (
 	"github.com/MunifTanjim/stremthru/internal/nntp"
 	"github.com/MunifTanjim/stremthru/internal/usenet/nzb"
 	usenet_stats "github.com/MunifTanjim/stremthru/internal/usenet/stats"
+	"github.com/MunifTanjim/stremthru/internal/util"
 )
 
 var ErrNoProvidersConfigured = errors.New("usenet: no providers configured")
@@ -63,7 +64,9 @@ type providerPool struct {
 	isBackup bool
 }
 
-// segmentFetch is one in-flight segment fetch shared by all concurrent requesters of that segment
+// segmentFetch is one in-flight segment fetch shared by all concurrent requesters of that segment.
+// singleflight.DoChan is not enough here: it cannot cancel the fetch when the last requester
+// leaves, and it re-panics on a goroutine where the panic cannot be recovered.
 type segmentFetch struct {
 	done    chan struct{}
 	cancel  context.CancelFunc
@@ -529,14 +532,12 @@ func (p *Pool) fetchSegment(ctx context.Context, segment *nzb.Segment, groups []
 		go func() {
 			defer func() {
 				// a panic must not take the process down: it no longer runs on a request goroutine
-				if r := recover(); r != nil {
-					p.Log.Error("fetch segment - panic", "error", r, "segment_num", segment.Number, "message_id", messageId)
-					f.err = fmt.Errorf("failed to fetch segment %d <%s>: panic: %v", segment.Number, messageId, r)
+				if perr, stack := util.HandlePanic(recover(), true); perr != nil {
+					p.Log.Error("fetch segment - panic", "error", perr, "stack", stack, "segment_num", segment.Number, "message_id", messageId)
+					f.err = fmt.Errorf("failed to fetch segment %d <%s>: panic: %w", segment.Number, messageId, perr)
 				}
 				p.fetchesMutex.Lock()
-				if p.fetches[messageId] == f {
-					delete(p.fetches, messageId)
-				}
+				p.dropFetch(messageId, f)
 				p.fetchesMutex.Unlock()
 				cancel()
 				close(f.done)
@@ -555,13 +556,19 @@ func (p *Pool) fetchSegment(ctx context.Context, segment *nzb.Segment, groups []
 		f.waiters--
 		if f.waiters == 0 {
 			// last requester left: stop the fetch, and let a later requester start a fresh one
-			if p.fetches[messageId] == f {
-				delete(p.fetches, messageId)
-			}
+			p.dropFetch(messageId, f)
 			f.cancel()
 		}
 		p.fetchesMutex.Unlock()
 		return nil, ctx.Err()
+	}
+}
+
+// dropFetch removes f from the in-flight fetches, unless a newer fetch already replaced it.
+// The caller must hold fetchesMutex.
+func (p *Pool) dropFetch(messageId string, f *segmentFetch) {
+	if p.fetches[messageId] == f {
+		delete(p.fetches, messageId)
 	}
 }
 

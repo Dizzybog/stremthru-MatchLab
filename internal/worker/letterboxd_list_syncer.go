@@ -32,6 +32,15 @@ func InitSyncLetterboxdList(conf *WorkerConfig) *Worker {
 				return nil
 			}
 
+			markUnchanged := func(msg string) error {
+				log.Debug(msg, "id", l.Id)
+				if err := letterboxd.TouchList(l); err != nil {
+					return err
+				}
+				letterboxd.InvalidateListCache(l)
+				return nil
+			}
+
 			if !config.Integration.Letterboxd.IsEnabled() {
 				if !config.Integration.Letterboxd.IsPiggybacked() {
 					return nil
@@ -51,9 +60,8 @@ func InitSyncLetterboxdList(conf *WorkerConfig) *Worker {
 
 				list := &res.Data
 
-				if list.Version != 0 && list.Version == l.Version {
-					log.Debug("list not modified upstream", "id", l.Id)
-					return nil
+				if list.Version != 0 && l.IsSyncedAt(list.Version) {
+					return markUnchanged("list not modified upstream")
 				}
 
 				l.UserId = list.UserId
@@ -116,9 +124,8 @@ func InitSyncLetterboxdList(conf *WorkerConfig) *Worker {
 				}
 				list := &res.Data
 
-				if list.Version == l.Version {
-					log.Debug("list not modified at source", "id", l.Id)
-					return nil
+				if l.IsSyncedAt(list.Version) {
+					return markUnchanged("list not modified at source")
 				}
 
 				l.UserId = list.Owner.Id
@@ -231,6 +238,13 @@ func InitSyncLetterboxdList(conf *WorkerConfig) *Worker {
 					hasMore = cursor != "" && len(res.Data.Items) == perPage
 				}
 				time.Sleep(200 * time.Millisecond)
+			}
+
+			if !hasMore {
+				if fetchedCount := letterboxd.CountDistinctItems(items); fetchedCount < l.ItemCount {
+					log.Info("source returned fewer items than item count", "id", l.Id, "item_count", l.ItemCount, "fetched_item_count", fetchedCount)
+					l.ItemCount = fetchedCount
+				}
 			}
 
 			l.Items = items
