@@ -1368,6 +1368,33 @@ func listHashesForAnimeByAniDBId(anidbId, season, episode string) ([]string, err
 	return hashes, nil
 }
 
+// appendHashesWithoutAniDBId adds the torrents with a file of an IMDb stream id
+// and no AniDB id.
+func appendHashesWithoutAniDBId(hashes []string, imdbSId string) ([]string, error) {
+	rows, err := db.Query(
+		"SELECT DISTINCT "+ts.Column.Hash+" FROM "+ts.TableName+" WHERE "+ts.Column.SId+" = ? AND "+ts.Column.ASId+" = ''",
+		imdbSId,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	seen := util.NewSet[string]()
+	for _, hash := range hashes {
+		seen.Add(hash)
+	}
+	for rows.Next() {
+		var hash string
+		if err := rows.Scan(&hash); err != nil {
+			return nil, err
+		}
+		if !seen.Has(hash) {
+			hashes = append(hashes, hash)
+		}
+	}
+	return hashes, rows.Err()
+}
+
 var query_list_hashes_by_stremid_from_torrent_stream = fmt.Sprintf(
 	"SELECT DISTINCT %s FROM %s WHERE %s = ? OR %s LIKE ?",
 	ts.Column.Hash,
@@ -1491,7 +1518,11 @@ func ListHashesByStremId(stremId string) ([]string, error) {
 	}
 
 	if nsid.IsAnime {
-		return listHashesForAnimeByAniDBId(nsid.Id, nsid.Season, nsid.Episode)
+		hashes, err := listHashesForAnimeByAniDBId(nsid.Id, nsid.Season, nsid.Episode)
+		if err != nil || nsid.IMDBSId == "" {
+			return hashes, err
+		}
+		return appendHashesWithoutAniDBId(hashes, nsid.IMDBSId)
 	}
 
 	query := ""

@@ -57,14 +57,14 @@ func TestStoreUsesMatchLabFileIdentity(t *testing.T) {
 	items := []CachedCatalogItem{{Hash: hash}, {Hash: ""}}
 	idr := &ParsedId{}
 
-	files := getMatchLabFiles(idr, items, "tt22248376:1:5", log)
+	files := getMatchLabFiles(idr, items, "tt22248376:1:5", "", log)
 	require.Len(t, files, 1)
 	match := matchedFileFor(files, hash)
 	require.NotNil(t, match)
 	require.Equal(t, 0, match.Idx)
 	require.Nil(t, matchedFileFor(files, ""))
 
-	anime := getMatchLabFiles(idr, items, "17617:6", log)
+	anime := getMatchLabFiles(idr, items, "17617:6", "", log)
 	require.Equal(t, 1, anime[hash].Idx)
 
 	storeFiles := []store.MagnetFile{
@@ -95,10 +95,10 @@ func TestStoreSkipsMatchLabWhenDisabledOrNotTorrent(t *testing.T) {
 	items := []CachedCatalogItem{{Hash: hash}}
 
 	withMatchLab(t, false)
-	require.Empty(t, getMatchLabFiles(&ParsedId{}, items, "tt0000001", log))
+	require.Empty(t, getMatchLabFiles(&ParsedId{}, items, "tt0000001", "", log))
 
 	withMatchLab(t, true)
-	require.Len(t, getMatchLabFiles(&ParsedId{}, items, "tt0000001", log), 1)
-	require.Empty(t, getMatchLabFiles(&ParsedId{isUsenet: true}, items, "tt0000001", log))
-	require.Empty(t, getMatchLabFiles(&ParsedId{isWebDL: true}, items, "tt0000001", log))
+	require.Len(t, getMatchLabFiles(&ParsedId{}, items, "tt0000001", "", log), 1)
+	require.Empty(t, getMatchLabFiles(&ParsedId{isUsenet: true}, items, "tt0000001", "", log))
+	require.Empty(t, getMatchLabFiles(&ParsedId{isWebDL: true}, items, "tt0000001", "", log))
 }
