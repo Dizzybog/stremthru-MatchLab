@@ -284,7 +284,12 @@ func GetStreamsFromIndexers(reqCtx context.Context, ctx *Ctx, stremType, stremId
 			}
 
 			var titlePttr *ptt.Result
-			holds, known := matches[item.Title].Holds(wanted)
+			match, itemWanted := matches[item.Title], wanted
+			if queryMeta.IMDbIdFromStremId && match.HasAnime() {
+				// The AniDB id decides: IMDb can number seasons differently.
+				itemWanted.IMDbId = ""
+			}
+			holds, known := match.Holds(itemWanted)
 			if !is_exact && known && !holds {
 				continue
 			}
@@ -455,16 +460,10 @@ func GetStreamsFromIndexers(reqCtx context.Context, ctx *Ctx, stremType, stremId
 			if len(item.Files) > 0 {
 				var file *torrent_stream.File
 				if files, ok := filesByHashes[item.Hash]; ok {
-					idToMatch := stremId
 					if nsid.IsAnime {
-						if nsid.Id == "" {
-							idToMatch = ""
-						} else {
-							idToMatch = nsid.Id + ":" + nsid.Episode
-						}
-					}
-					if idToMatch != "" {
-						file = torrent_stream.LargestMatchingVideo(files, idToMatch)
+						file = nsid.AnimeVideo(files)
+					} else {
+						file = torrent_stream.LargestMatchingVideo(files, stremId)
 					}
 				}
 				if file != nil {
@@ -521,7 +520,7 @@ func getStreamsForHashes(stremType, stremId string, hashes []string, nsid *torre
 	if nsid.IsAnime {
 		idToMatch = nsid.Id + ":" + nsid.Episode
 	}
-	matchedFiles, err := torrent_stream.GetMatchingFilesByHashes(hashes, idToMatch)
+	matchedFiles, err := torrent_stream.GetMatchingFilesByHashes(hashes, idToMatch, nsid.IMDBSId)
 	if err != nil {
 		return nil, err
 	}

@@ -49,7 +49,7 @@ func TestStreamListAndPlaybackPickTheLargestVideoForAnEpisode(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	matched, err := GetMatchingFilesByHashes([]string{hash}, "tt1234567:1:2")
+	matched, err := GetMatchingFilesByHashes([]string{hash}, "tt1234567:1:2", "")
 	require.NoError(t, err)
 	require.Equal(t, 1, matched[hash].Idx, "the stream list shows the episode, not a sample")
 

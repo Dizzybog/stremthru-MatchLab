@@ -55,16 +55,10 @@ func getStreamsForHashesLegacy(stremType, stremId string, hashes []string, nsid 
 				log.Trace("skipping torrent: no video file", "hash", tInfo.Hash, "sid", stremId)
 				continue
 			}
-			idToMatch := stremId
 			if nsid.IsAnime {
-				if nsid.Id == "" {
-					idToMatch = ""
-				} else {
-					idToMatch = nsid.Id + ":" + nsid.Episode
-				}
-			}
-			if idToMatch != "" {
-				file = torrent_stream.LargestMatchingVideo(files, idToMatch)
+				file = nsid.AnimeVideo(files)
+			} else {
+				file = torrent_stream.LargestMatchingVideo(files, stremId)
 			}
 			if file == nil && !matchlab.Enabled() && !nsid.IsAnime && nsid.IsSeries() && nsid.Episode != "" {
 				for i := range files {

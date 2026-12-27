@@ -467,6 +467,80 @@ func GetAniDBIdByMALId(malId string) (anidbId, season string, err error) {
 	return anidbId, season, nil
 }
 
+var query_get_sibling_imdb_ids = fmt.Sprintf(
+	`SELECT DISTINCT im.%s FROM %s em JOIN %s im ON im.%s = em.%s WHERE em.%s = ? AND em.%s = 1 AND em.%s != 0 AND im.%s != '' AND im.%s != '%s' LIMIT 2`,
+	IdMapColumn.IMDB,
+	anidb.TVDBEpisodeMapTableName,
+	IdMapTableName,
+	IdMapColumn.AniDB,
+	anidb.TVDBEpisodeMapColumn.AniDBId,
+	anidb.TVDBEpisodeMapColumn.TVDBId,
+	anidb.TVDBEpisodeMapColumn.AniDBSeason,
+	anidb.TVDBEpisodeMapColumn.TVDBSeason,
+	IdMapColumn.IMDB,
+	IdMapColumn.Type,
+	AnimeIdMapTypeMovie,
+)
+
+// GetIMDBStremId returns the IMDb stream id of an anime episode or film, or ""
+// when there is no certain one. idColumn is the column of id: Kitsu or MAL.
+// Releases are numbered as on TVDB, so an episode gets its TVDB season. A later
+// season often has no IMDb id of its own: it then uses that of the other
+// seasons of the same TVDB series, when they agree on one.
+func GetIMDBStremId(idColumn, id, anidbId, episode string) (string, error) {
+	var imdbId, animeType string
+	query := fmt.Sprintf(
+		"SELECT coalesce(%s, ''), %s FROM %s WHERE %s = ? LIMIT 1",
+		IdMapColumn.IMDB, IdMapColumn.Type, IdMapTableName, idColumn,
+	)
+	if err := db.QueryRow(query, id).Scan(&imdbId, &animeType); err != nil {
+		if err == sql.ErrNoRows {
+			return "", nil
+		}
+		return "", err
+	}
+	if animeType == AnimeIdMapTypeMovie {
+		return imdbId, nil
+	}
+	ep := util.SafeParseInt(episode, -1)
+	if anidbId == "" || ep < 1 {
+		return "", nil
+	}
+	maps, err := anidb.GetTVDBEpisodeMaps(anidbId, false)
+	if err != nil {
+		return "", err
+	}
+	epMap := maps.GetByAnidbEpisode(ep)
+	if epMap == nil || !epMap.IsAniDBRegularSeason() {
+		return "", nil
+	}
+	tvdbEp := epMap.GetTMDBEpisode(ep)
+	if tvdbEp < 1 {
+		return "", nil
+	}
+	if imdbId == "" {
+		rows, err := db.Query(query_get_sibling_imdb_ids, epMap.TVDBId)
+		if err != nil {
+			return "", err
+		}
+		defer rows.Close()
+		count := 0
+		for rows.Next() {
+			if err := rows.Scan(&imdbId); err != nil {
+				return "", err
+			}
+			count++
+		}
+		if err := rows.Err(); err != nil {
+			return "", err
+		}
+		if count != 1 {
+			return "", nil
+		}
+	}
+	return fmt.Sprintf("%s:%d:%d", imdbId, epMap.TVDBSeason, tvdbEp), nil
+}
+
 var query_bulk_record_id_maps_before_values = fmt.Sprintf(
 	`INSERT INTO %s AS aim (%s) VALUES `,
 	IdMapTableName,

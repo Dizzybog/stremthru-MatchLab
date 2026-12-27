@@ -370,6 +370,22 @@ func (f File) IsLargerVideoThan(current *File) bool {
 	return f.Idx < current.Idx
 }
 
+// AnimeVideo returns the video of an anime request: by AniDB id, else by IMDb id
+// among the files that have no AniDB id.
+func (nsid NormalizedStremId) AnimeVideo(files []File) *File {
+	if nsid.Id != "" {
+		if file := LargestMatchingVideo(files, nsid.Id+":"+nsid.Episode); file != nil {
+			return file
+		}
+	}
+	if nsid.IMDBSId == "" {
+		return nil
+	}
+	return LargestMatchingVideo(slices.DeleteFunc(slices.Clone(files), func(f File) bool {
+		return f.ASId != ""
+	}), nsid.IMDBSId)
+}
+
 // LargestMatchingVideo returns the largest video file whose SID or ASID is
 // one of ids. Torrents often carry sample files mapped to the same episode;
 // the largest file is the episode itself.
@@ -390,11 +406,23 @@ func LargestMatchingVideo(files []File, ids ...string) *File {
 }
 
 func GetFile(hash string, sid string) (*File, error) {
-	if strings.HasPrefix(sid, "kitsu:") {
-		return getAnimeFileForKitsu(hash, sid)
-	}
-	if strings.HasPrefix(sid, "mal:") {
-		return getAnimeFileForMAL(hash, sid)
+	if isKitsu := strings.HasPrefix(sid, "kitsu:"); isKitsu || strings.HasPrefix(sid, "mal:") {
+		getAnimeFile := getAnimeFileForMAL
+		if isKitsu {
+			getAnimeFile = getAnimeFileForKitsu
+		}
+		if file, err := getAnimeFile(hash, sid); file != nil || err != nil {
+			return file, err
+		}
+		nsid, err := NormalizeStreamId(sid)
+		if err != nil || nsid.IMDBSId == "" {
+			return nil, err
+		}
+		files, err := GetMatchingFilesByHashes([]string{hash}, "", nsid.IMDBSId)
+		if file, ok := files[hash]; ok {
+			return &file, nil
+		}
+		return nil, err
 	}
 	rows, err := db.Query(query_get_file, hash, sid)
 	if err != nil {
@@ -509,17 +537,19 @@ func GetFilesByHashes(hashes []string) (map[string]Files, error) {
 
 // GetMatchingFilesByHashes fetches only previously matched files for this
 // stream. Avoid JSON-aggregating the complete file list of every season pack.
-func GetMatchingFilesByHashes(hashes []string, streamId string) (map[string]File, error) {
+// A file without an AniDB id also matches by imdbSId (optional): a file with one
+// that did not match is another episode, as IMDb can number seasons differently.
+func GetMatchingFilesByHashes(hashes []string, streamId, imdbSId string) (map[string]File, error) {
 	result := make(map[string]File)
-	if len(hashes) == 0 || streamId == "" {
+	if len(hashes) == 0 || (streamId == "" && imdbSId == "") {
 		return result, nil
 	}
 	for chunk := range slices.Chunk(hashes, 400) {
 		cond, args := db.InStringValues(chunk)
-		args = append(args, streamId, streamId)
+		args = append(args, streamId, streamId, streamId, imdbSId, imdbSId)
 		rows, err := db.Query(
 			"SELECT h, p, i, s, sid, asid, src, vhash, mi FROM "+TableName+
-				" WHERE h "+cond+" AND (sid = ? OR asid = ?) ORDER BY h, i", args...,
+				" WHERE h "+cond+" AND ((? != '' AND (sid = ? OR asid = ?)) OR (? != '' AND sid = ? AND asid = '')) ORDER BY h, i", args...,
 		)
 		if err != nil {
 			return nil, err

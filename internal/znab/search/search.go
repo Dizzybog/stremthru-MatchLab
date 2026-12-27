@@ -44,6 +44,9 @@ type QueryMeta struct {
 	Numbered []string
 	// IMDbId is known for an anime when MatchLab links it to one.
 	IMDbId string
+	// IMDbIdFromStremId is set when MatchLab has no such link and IMDbId,
+	// Season and Ep are those of nsid.IMDBSId.
+	IMDbIdFromStremId bool
 }
 
 const matchLabTitlesTimeout = 5 * time.Second
@@ -103,6 +106,14 @@ func getMatchLabQueryMeta(nsid *torrent_stream.NormalizedStremId) (*QueryMeta, e
 		meta.Year = 0
 		if found.Season > 0 {
 			meta.Season, meta.Ep = found.Season, found.Episode
+		}
+	}
+	if meta.IMDbId == "" && nsid.IMDBSId != "" {
+		if imdbId, season, ep, isEpisode, ok := matchlab.ParseSID(nsid.IMDBSId); ok {
+			meta.IMDbId, meta.IMDbIdFromStremId = imdbId, true
+			if isEpisode {
+				meta.IsSeries, meta.Season, meta.Ep, meta.Year = true, season, ep, 0
+			}
 		}
 	}
 	for _, item := range found.Anime {

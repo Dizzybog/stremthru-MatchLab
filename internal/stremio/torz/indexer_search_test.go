@@ -124,6 +124,64 @@ func TestIndexerSearchChecksReleasesWithMatchLab(t *testing.T) {
 	require.Equal(t, []string{seasoned}, found)
 }
 
+// Black Clover: MatchLab does not link the second season (AniDB 19433) to IMDb,
+// so releases of it have only an IMDb id. Old episode 60 is S02E09 on IMDb.
+func TestIndexerSearchForKitsuAcceptsIMDbId(t *testing.T) {
+	sqlDB, err := sql.Open("sqlite3", ":memory:")
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	goose.SetLogger(goose.NopLogger())
+	require.NoError(t, goose.SetDialect("sqlite"))
+	require.NoError(t, goose.Up(sqlDB, "../../../migrations/sqlite"))
+	db.SetForTesting(sqlDB, t.Cleanup)
+	for _, query := range []string{
+		`INSERT INTO anime_id_map (type, anidb, kitsu, imdb) VALUES ('TV', '12665', '13209', 'tt7441658'), ('TV', '19433', '50025', NULL)`,
+		`INSERT INTO anidb_tvdb_episode_map (anidb_id, tvdb_id, anidb_season, tvdb_season, start, "end", "offset", before, map) VALUES
+			('12665', '331753', 1, 1, 0, 0, 0, '', ''), ('19433', '331753', 1, 2, 0, 0, 0, '', '')`,
+	} {
+		_, err = db.Exec(query)
+		require.NoError(t, err)
+	}
+
+	const season2, old, next = "Black.Clover.S02E09.1080p", "[Group] Black Clover - 60 (1080p)", "Black.Clover.S02E10.1080p"
+	answers := map[string]string{
+		season2: `{"sid_start":"tt7441658:2:9","sid_end":"tt7441658:2:9","asid_start":null,"asid_end":null}`,
+		old:     `{"sid_start":"tt7441658:2:9","sid_end":"tt7441658:2:9","asid_start":"12665:60","asid_end":"12665:60"}`,
+		next:    `{"sid_start":"tt7441658:2:10","sid_end":"tt7441658:2:10","asid_start":null,"asid_end":null}`,
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var input struct{ Title string }
+		json.NewDecoder(r.Body).Decode(&input)
+		switch r.URL.Path {
+		case "/search/titles":
+			io.WriteString(w, `{"imdb_id":null,"titles":["black clover"],"type":"series","anime":[{"title":"black clover 2nd season","episode":9}]}`)
+		case "/match":
+			io.WriteString(w, answers[input.Title])
+		case "/parse":
+			io.WriteString(w, `{"title":"Black Clover"}`)
+		}
+	}))
+	t.Cleanup(server.Close)
+	client, err := matchlab.NewClient(server.URL, time.Second, 4)
+	require.NoError(t, err)
+	origDefault := matchlab.Default
+	t.Cleanup(func() { matchlab.Default = origDefault })
+	matchlab.Default = client
+
+	indexer, _ := newTextIndexer(t, season2, old, next)
+	ctx := &Ctx{Indexers: []tznc.Indexer{indexer}}
+	ctx.Log = logger.Scoped("test")
+	streams, _, err := GetStreamsFromIndexers(context.Background(), ctx, "series", "kitsu:50025:9", func() {})
+	require.NoError(t, err)
+	found := []string{}
+	for _, stream := range streams {
+		if !slices.Contains(found, stream.R.TTitle) {
+			found = append(found, stream.R.TTitle)
+		}
+	}
+	require.Equal(t, []string{season2}, found)
+}
+
 func TestMatchesTitle(t *testing.T) {
 	strn := util.NewStringNormalizer()
 	require.True(t, matchesTitle([]string{"기생충"}, "기생충", strn))

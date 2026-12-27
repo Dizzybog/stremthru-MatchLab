@@ -37,13 +37,13 @@ func TestFastTorzLookupOnlyFetchesMappedFileAndFeedColumns(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{hash}, fastHashes)
 
-	matched, err := ts.GetMatchingFilesByHashes([]string{hash}, "tt1234567:1:2")
+	matched, err := ts.GetMatchingFilesByHashes([]string{hash}, "tt1234567:1:2", "")
 	require.NoError(t, err)
 	require.Contains(t, matched, hash)
 	require.Equal(t, 1, matched[hash].Idx)
 	require.Equal(t, "Example.Show.S01E02.mkv", matched[hash].Name)
 
-	absent, err := ts.GetMatchingFilesByHashes([]string{hash}, "tt1234567:1:99")
+	absent, err := ts.GetMatchingFilesByHashes([]string{hash}, "tt1234567:1:99", "")
 	require.NoError(t, err)
 	require.Empty(t, absent)
 

@@ -11,7 +11,6 @@ import (
 	"github.com/MunifTanjim/go-ptt"
 	"github.com/MunifTanjim/stremthru/core"
 	"github.com/MunifTanjim/stremthru/internal/anidb"
-	"github.com/MunifTanjim/stremthru/internal/anime"
 	"github.com/MunifTanjim/stremthru/internal/config"
 	"github.com/MunifTanjim/stremthru/internal/logger"
 	"github.com/MunifTanjim/stremthru/internal/matchlab"
@@ -188,7 +187,7 @@ func handleStream(w http.ResponseWriter, r *http.Request) {
 				}
 
 				items := getCatalogItems(ctx.Store, ctx.StoreAuthToken, ctx.ClientIP, idr, log)
-				matchedFiles := getMatchLabFiles(idr, items, videoIdWithLink, log)
+				matchedFiles := getMatchLabFiles(idr, items, videoIdWithLink, "", log)
 				if meta.Name != "" {
 					normalizer := util.NewStringNormalizer()
 					normalizedName := normalizer.Normalize(meta.Name)
@@ -247,22 +246,12 @@ func handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if isAnime {
-		var anidbId, episode, season string
-		var err error
-
-		if isKitsuId {
-			kitsuId, kitsuEpisode, _ := strings.Cut(strings.TrimPrefix(videoIdWithLink, "kitsu:"), ":")
-			anidbId, season, err = anime.GetAniDBIdByKitsuId(kitsuId)
-			episode = kitsuEpisode
-		} else if isMALId {
-			malId, malEpisode, _ := strings.Cut(strings.TrimPrefix(videoIdWithLink, "mal:"), ":")
-			anidbId, season, err = anime.GetAniDBIdByMALId(malId)
-			episode = malEpisode
-		}
+		nsid, err := torrent_stream.NormalizeStreamId(videoIdWithLink)
 		if err != nil {
 			SendError(w, r, err)
 			return
 		}
+		anidbId, episode, season := nsid.Id, nsid.Episode, nsid.Season
 		if anidbId == "" {
 			SendResponse(w, r, 200, res)
 			return
@@ -306,7 +295,7 @@ func handleStream(w http.ResponseWriter, r *http.Request) {
 				items := getCatalogItems(ctx.Store, ctx.StoreAuthToken, ctx.ClientIP, idr, log)
 				matchedFiles := map[string]torrent_stream.File{}
 				if episode != "" {
-					matchedFiles = getMatchLabFiles(idr, items, anidbId+":"+episode, log)
+					matchedFiles = getMatchLabFiles(idr, items, anidbId+":"+episode, nsid.IMDBSId, log)
 				}
 
 				addedItemIdx := map[int]struct{}{}
@@ -642,7 +631,7 @@ func handleStream(w http.ResponseWriter, r *http.Request) {
 
 // getMatchLabFiles returns, per torrent hash, the file MatchLab mapped to
 // streamId. Usenet and WebDL items have no torrent identity.
-func getMatchLabFiles(idr *ParsedId, items []CachedCatalogItem, streamId string, log *logger.Logger) map[string]torrent_stream.File {
+func getMatchLabFiles(idr *ParsedId, items []CachedCatalogItem, streamId, imdbSId string, log *logger.Logger) map[string]torrent_stream.File {
 	if !matchlab.Enabled() || idr.isUsenet || idr.isWebDL || streamId == "" {
 		return map[string]torrent_stream.File{}
 	}
@@ -652,7 +641,7 @@ func getMatchLabFiles(idr *ParsedId, items []CachedCatalogItem, streamId string,
 			hashes = append(hashes, items[i].Hash)
 		}
 	}
-	files, err := torrent_stream.GetMatchingFilesByHashes(hashes, streamId)
+	files, err := torrent_stream.GetMatchingFilesByHashes(hashes, streamId, imdbSId)
 	if err != nil {
 		log.Error("failed to get matchlab files", "error", err, "sid", streamId)
 		return map[string]torrent_stream.File{}

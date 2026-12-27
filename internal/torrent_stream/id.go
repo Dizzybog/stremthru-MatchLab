@@ -29,6 +29,9 @@ type NormalizedStremId struct {
 	Id      string // imdb or anidb
 	Episode string
 	Season  string
+	// IMDBSId is the IMDb stream id of the same episode or film for a Kitsu or
+	// MAL id, when known. It finds files that have no AniDB id.
+	IMDBSId string
 }
 
 func (nsid NormalizedStremId) IsSeries() bool {
@@ -103,6 +106,9 @@ func NormalizeStreamId(sid string) (*NormalizedStremId, error) {
 		if err != nil {
 			return nil, err
 		}
+		if result.IMDBSId, err = anime.GetIMDBStremId(anime.IdMapColumn.Kitsu, kitsuId, anidbId, episode); err != nil {
+			return nil, err
+		}
 		result.IsAnime = true
 		result.Id = anidbId
 		result.Season = season
@@ -111,6 +117,9 @@ func NormalizeStreamId(sid string) (*NormalizedStremId, error) {
 		malId, episode, _ := strings.Cut(idEpisode, ":")
 		anidbId, season, err := anime.GetAniDBIdByMALId(malId)
 		if err != nil {
+			return nil, err
+		}
+		if result.IMDBSId, err = anime.GetIMDBStremId(anime.IdMapColumn.MAL, malId, anidbId, episode); err != nil {
 			return nil, err
 		}
 		result.IsAnime = true
