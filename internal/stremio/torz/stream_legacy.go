@@ -302,6 +302,9 @@ func handleStreamLegacy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if isP2P {
+		hidePrivateSeeders(wrappedStreams)
+	}
 	wrappedStreams = filterStreams(wrappedStreams, filter)
 
 	stremio_transformer.SortStreams(wrappedStreams, ud.Sort)
@@ -313,7 +316,7 @@ func handleStreamLegacy(w http.ResponseWriter, r *http.Request) {
 	for _, wStream := range wrappedStreams {
 		hash := wStream.R.Hash
 		if isP2P {
-			if wStream.FileIndex == -1 || wStream.R.IsPrivate {
+			if wStream.FileIndex == -1 {
 				continue
 			}
 

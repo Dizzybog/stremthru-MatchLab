@@ -713,6 +713,9 @@ func handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	isP2P := ud.IsP2P()
+	if isP2P {
+		hidePrivateSeeders(wrappedStreams)
+	}
 
 	// Keep the fast database-only torrent lookup, but do not return streams
 	// while the debrid cache state is still unknown. Only check torrents that
@@ -768,7 +771,7 @@ func handleStream(w http.ResponseWriter, r *http.Request) {
 	for _, wStream := range wrappedStreams {
 		hash := wStream.R.Hash
 		if isP2P {
-			if wStream.FileIndex == -1 || wStream.R.IsPrivate {
+			if wStream.FileIndex == -1 {
 				continue
 			}
 
@@ -854,6 +857,16 @@ func handleStream(w http.ResponseWriter, r *http.Request) {
 	SendResponse(w, r, 200, &stremio.StreamHandlerResponse{
 		Streams: streams,
 	})
+}
+
+// hidePrivateSeeders applies the Torznab feed's rule: private tracker peer counts
+// must not be exposed. Call it before filtering, as filters can read the count.
+func hidePrivateSeeders(streams []WrappedStream) {
+	for i := range streams {
+		if streams[i].R.IsPrivate {
+			streams[i].R.Seeders = 0
+		}
+	}
 }
 
 func filterStreams(streams []WrappedStream, filter *stremio_transformer.StreamFilter) []WrappedStream {
