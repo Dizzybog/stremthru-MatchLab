@@ -24,6 +24,16 @@ func (rcmds requestCommands) HasCommand(cmd string) bool {
 	return slices.Contains(rcmds, cmd)
 }
 
+func (rcmds requestCommands) Count(cmd string) int {
+	count := 0
+	for _, c := range rcmds {
+		if c == cmd {
+			count++
+		}
+	}
+	return count
+}
+
 type Server struct {
 	listener        net.Listener
 	greeting        string
@@ -110,9 +120,19 @@ func (s *Server) SetLatency(d time.Duration) {
 // DropConnections closes every open client connection, as a server that
 // drops idle connections does.
 func (s *Server) DropConnections() {
+	s.DropConnectionsWithStatus("")
+}
+
+// DropConnectionsWithStatus writes statusLine, if not empty, to every open
+// client connection and closes it, as a server that announces an idle
+// timeout does.
+func (s *Server) DropConnectionsWithStatus(statusLine string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for conn := range s.conns {
+		if statusLine != "" {
+			conn.Write([]byte(statusLine + "\r\n"))
+		}
 		conn.Close()
 	}
 	clear(s.conns)
