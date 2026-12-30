@@ -38,22 +38,8 @@ func TestTorrentPurgeUsesSavedOptions(t *testing.T) {
 
 	want := torrent_info.PurgeOptions{TooSmall: true, NoMatch: true}
 	require.NoError(t, SetTorrentPurgeOptions(want))
-	_, err = StartTorrentPurge("manual")
-	require.NoError(t, err)
-
-	var status TorrentPurgeStatus
-	require.Eventually(t, func() bool {
-		status, err = GetTorrentPurgeStatus()
-		require.NoError(t, err)
-		return status.Status != "started"
-	}, 10*time.Second, 20*time.Millisecond)
-	require.Equal(t, "done", status.Status, status.Error)
-	require.Equal(t, want, status.Options)
-	require.Equal(t, int64(1), status.TooSmall)
-	require.Equal(t, int64(1), status.NoMatch)
-
-	// A daily run after it checks only what changed since that run started.
-	// Runs in the same second tie in the job log, so read what Start returns.
+	// A run saves its status just before it lets the next one start, so wait
+	// for the latter.
 	run := func(trigger string) TorrentPurgeStatus {
 		t.Helper()
 		status, err := StartTorrentPurge(trigger)
@@ -65,6 +51,16 @@ func TestTorrentPurgeUsesSavedOptions(t *testing.T) {
 		}, 10*time.Second, 20*time.Millisecond)
 		return status
 	}
+	run("manual")
+	status, err := GetTorrentPurgeStatus()
+	require.NoError(t, err)
+	require.Equal(t, "done", status.Status, status.Error)
+	require.Equal(t, want, status.Options)
+	require.Equal(t, int64(1), status.TooSmall)
+	require.Equal(t, int64(1), status.NoMatch)
+
+	// A daily run after it checks only what changed since that run started.
+	// Runs in the same second tie in the job log, so read what Start returns.
 	daily := run("daily")
 	require.WithinDuration(t, time.Now().Add(-torrentPurgeCursorOverlap), daily.Since, time.Minute)
 
