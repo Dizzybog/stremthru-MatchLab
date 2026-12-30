@@ -90,17 +90,15 @@ func TestP2PStreams(t *testing.T) {
 
 			stremio_shared.P2PEnabled = true
 			streams := getStreams(handler, "")
-			require.Len(t, streams, 3)
+			require.Len(t, streams, 2, "a file without a known index is left out")
 			require.NotContains(t, streams[private].Description, "👤")
 			require.Contains(t, streams[public].Description, "👤 42")
 			require.Equal(t, 3, streams[public].FileIndex)
-			// -1 must not reach Stremio: it is not a file.
-			require.Zero(t, streams[unknownIdx].FileIndex)
 
 			// A filter must not reveal the hidden count either.
 			streams = getStreams(handler, "Seeders > 10")
-			require.Len(t, streams, 2)
-			require.NotContains(t, streams, private)
+			require.Len(t, streams, 1)
+			require.Contains(t, streams, public)
 		})
 	}
 }
