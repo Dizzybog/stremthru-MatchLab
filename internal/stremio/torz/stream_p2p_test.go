@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestP2PShowsPrivateTorrentsWithoutSeeders(t *testing.T) {
+func TestP2PStreams(t *testing.T) {
 	sqlDB, err := sql.Open("sqlite3", ":memory:")
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
@@ -29,8 +29,8 @@ func TestP2PShowsPrivateTorrentsWithoutSeeders(t *testing.T) {
 	db.SetForTesting(sqlDB, t.Cleanup)
 
 	const sid = "tt1234567:1:2"
-	private, public := strings.Repeat("a", 40), strings.Repeat("b", 40)
-	for _, hash := range []string{private, public} {
+	private, public, unknownIdx := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
+	for _, hash := range []string{private, public, unknownIdx} {
 		path := "/Example.Show.S01E02." + hash[:1] + ".mkv"
 		require.NoError(t, torrent_info.Upsert([]torrent_info.TorrentInfoInsertData{{
 			Hash:         hash,
@@ -43,13 +43,13 @@ func TestP2PShowsPrivateTorrentsWithoutSeeders(t *testing.T) {
 			Files:        torrent_stream.Files{{Idx: 0, Path: path, Size: 1024}},
 		}}, torrent_info.TorrentInfoCategorySeries, false))
 		torrent_stream.TagStremId(hash, path, sid)
-		_, err := db.Exec("UPDATE torrent_stream SET i = 0 WHERE h = ?", hash)
-		require.NoError(t, err)
 	}
+	_, err = db.Exec("UPDATE torrent_stream SET i = CASE h WHEN ? THEN -1 ELSE 3 END", unknownIdx)
+	require.NoError(t, err)
 	_, err = db.Exec("UPDATE torrent_info SET parser_version = 9999, parser_input = t_title")
 	require.NoError(t, err)
 
-	descriptions := func(handler http.HandlerFunc, filter string) map[string]string {
+	getStreams := func(handler http.HandlerFunc, filter string) map[string]stremio.Stream {
 		userData, err := json.Marshal(map[string]any{
 			"indexers": []any{},
 			"stores":   []any{map[string]string{"c": "p2p", "t": ""}},
@@ -66,24 +66,27 @@ func TestP2PShowsPrivateTorrentsWithoutSeeders(t *testing.T) {
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		var res stremio.StreamHandlerResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
-		result := map[string]string{}
+		result := map[string]stremio.Stream{}
 		for _, stream := range res.Streams {
-			result[stream.InfoHash] = stream.Description
+			result[stream.InfoHash] = stream
 		}
 		return result
 	}
 
 	for name, handler := range map[string]http.HandlerFunc{"fast": handleStream, "legacy": handleStreamLegacy} {
 		t.Run(name, func(t *testing.T) {
-			streams := descriptions(handler, "")
-			require.Len(t, streams, 2)
-			require.NotContains(t, streams[private], "👤")
-			require.Contains(t, streams[public], "👤 42")
+			streams := getStreams(handler, "")
+			require.Len(t, streams, 3)
+			require.NotContains(t, streams[private].Description, "👤")
+			require.Contains(t, streams[public].Description, "👤 42")
+			require.Equal(t, 3, streams[public].FileIndex)
+			// -1 must not reach Stremio: it is not a file.
+			require.Zero(t, streams[unknownIdx].FileIndex)
 
 			// A filter must not reveal the hidden count either.
-			streams = descriptions(handler, "Seeders > 10")
-			require.Len(t, streams, 1)
-			require.Contains(t, streams, public)
+			streams = getStreams(handler, "Seeders > 10")
+			require.Len(t, streams, 2)
+			require.NotContains(t, streams, private)
 		})
 	}
 }

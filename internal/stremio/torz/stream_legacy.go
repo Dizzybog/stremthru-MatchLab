@@ -317,7 +317,9 @@ func handleStreamLegacy(w http.ResponseWriter, r *http.Request) {
 		hash := wStream.R.Hash
 		if isP2P {
 			if wStream.FileIndex == -1 {
-				continue
+				// 0 is left out of the JSON: Stremio then finds the file itself,
+				// by season and episode.
+				wStream.FileIndex = 0
 			}
 
 			wStream.R.Store.Code = "P2P"
