@@ -12,9 +12,12 @@ type acquireResult struct {
 // first, waiting on all of them at once. A connection acquired after the
 // first one goes back to its pool. A pool that fails is no longer waited on;
 // when all fail, the error of the first pool is returned. When ctx ends
-// first, its error is returned.
+// first, its error is returned. When pools is empty, ErrNoPools is returned.
 func AcquireFirst(ctx context.Context, pools []*Pool) (*PooledConnection, error) {
-	if len(pools) == 1 {
+	switch len(pools) {
+	case 0:
+		return nil, ErrNoPools
+	case 1:
 		return pools[0].Acquire(ctx)
 	}
 
@@ -49,10 +52,18 @@ func AcquireFirst(ctx context.Context, pools []*Pool) (*PooledConnection, error)
 }
 
 // releaseAcquired receives the last n results of AcquireFirst, and releases
-// the connections acquired after the first one.
+// the connections acquired after the first one. A connection that skipped
+// the health check was not used, so it goes back with its idle and stale
+// times unchanged.
 func releaseAcquired(results <-chan acquireResult, n int) {
 	for range n {
-		if r := <-results; r.err == nil {
+		r := <-results
+		if r.err != nil {
+			continue
+		}
+		if r.conn.Connection.unchecked {
+			r.conn.releaseUnused()
+		} else {
 			r.conn.Release()
 		}
 	}

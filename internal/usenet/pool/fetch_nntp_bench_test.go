@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/MunifTanjim/stremthru/internal/logger"
 	"github.com/MunifTanjim/stremthru/internal/nntp"
 	"github.com/MunifTanjim/stremthru/internal/nntp/nntptest"
 	"github.com/MunifTanjim/stremthru/internal/usenet/nzb"
@@ -48,11 +47,9 @@ func newBenchNNTPPool(b *testing.B, maxSize int32, latency time.Duration, cache 
 
 	provider := nntptest.NewPool(b, server, &nntp.PoolConfig{MaxSize: maxSize})
 
-	return &Pool{
-		Log:          logger.Scoped("bench/usenet/pool"),
-		providers:    []*providerPool{{Pool: provider}},
-		segmentCache: cache,
-	}
+	p := newBenchPool(cache)
+	p.providers = []*providerPool{{Pool: provider}}
+	return p
 }
 
 func fetchBenchArticle(b *testing.B, p *Pool, n int) {

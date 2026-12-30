@@ -185,34 +185,16 @@ func isConnectionError(err error) bool {
 	}
 
 	var nntpErr *Error
-	if ok := errors.As(err, &nntpErr); ok {
-		switch nntpErr.StatusCode {
-		case StatusServiceTemporarilyUnavailable, StatusServicePermanentlyUnavailable:
-			return true
-		default:
-			return false
-		}
-	}
-
-	return false
+	return errors.As(err, &nntpErr) && isClosingStatus(nntpErr.StatusCode)
 }
 
-// isTransportError reports whether err shows the connection itself is gone:
-// closed or reset by the peer, or broken, rather than refused by the server.
-func isTransportError(err error) bool {
-	if errors.Is(err, syscall.EPIPE) ||
-		errors.Is(err, syscall.ECONNRESET) ||
-		errors.Is(err, syscall.ETIMEDOUT) ||
-		errors.Is(err, io.EOF) ||
-		errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, net.ErrClosed) {
-		return true
-	}
-
-	var netErr net.Error
-	return errors.As(err, &netErr)
+// isClosingStatus reports whether a status code means the server is closing
+// the connection.
+func isClosingStatus(code int) bool {
+	return code == StatusServiceTemporarilyUnavailable || code == StatusServicePermanentlyUnavailable
 }
 
 var (
 	ErrPoolNotOnline = errors.New("Pool is not online")
+	ErrNoPools       = errors.New("no pools to acquire from")
 )
