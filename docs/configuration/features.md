@@ -49,7 +49,7 @@ Use the `+` and `-` prefix syntax to selectively toggle features without affecti
 | `probe_media_info` | Probe Media Info                                   | Enabled  | Requires `torz`              |
 | `stremio_list`     | Stremio List addon                                 | Enabled  |                              |
 | `stremio_newz`     | Stremio Newz addon                                 | Enabled  | Requires `newz`              |
-| `stremio_p2p`      | Stremio P2P support                                | Disabled |                              |
+| `stremio_p2p`      | Stremio P2P support                                | Disabled | P2P requests fail when off   |
 | `stremio_sidekick` | Stremio Sidekick addon                             | Enabled  |                              |
 | `stremio_store`    | Stremio Store addon                                | Enabled  | Requires `newz` or `torz`    |
 | `stremio_torz`     | Stremio Torz addon                                 | Enabled  | Requires `torz`              |

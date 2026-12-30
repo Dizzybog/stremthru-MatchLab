@@ -11,6 +11,7 @@ import (
 	"github.com/MunifTanjim/stremthru/internal/db"
 	"github.com/MunifTanjim/stremthru/internal/logger"
 	"github.com/MunifTanjim/stremthru/internal/server"
+	stremio_shared "github.com/MunifTanjim/stremthru/internal/stremio/shared"
 	"github.com/MunifTanjim/stremthru/internal/torrent_info"
 	"github.com/MunifTanjim/stremthru/internal/torrent_stream"
 	"github.com/MunifTanjim/stremthru/internal/util"
@@ -27,6 +28,9 @@ func TestP2PStreams(t *testing.T) {
 	require.NoError(t, goose.SetDialect("sqlite"))
 	require.NoError(t, goose.Up(sqlDB, "../../../migrations/sqlite"))
 	db.SetForTesting(sqlDB, t.Cleanup)
+
+	origP2PEnabled := stremio_shared.P2PEnabled
+	t.Cleanup(func() { stremio_shared.P2PEnabled = origP2PEnabled })
 
 	const sid = "tt1234567:1:2"
 	private, public, unknownIdx := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
@@ -49,7 +53,7 @@ func TestP2PStreams(t *testing.T) {
 	_, err = db.Exec("UPDATE torrent_info SET parser_version = 9999, parser_input = t_title")
 	require.NoError(t, err)
 
-	getStreams := func(handler http.HandlerFunc, filter string) map[string]stremio.Stream {
+	request := func(handler http.HandlerFunc, filter string) *httptest.ResponseRecorder {
 		userData, err := json.Marshal(map[string]any{
 			"indexers": []any{},
 			"stores":   []any{map[string]string{"c": "p2p", "t": ""}},
@@ -63,6 +67,10 @@ func TestP2PStreams(t *testing.T) {
 		r.SetPathValue("id", sid)
 		w := httptest.NewRecorder()
 		handler(w, r)
+		return w
+	}
+	getStreams := func(handler http.HandlerFunc, filter string) map[string]stremio.Stream {
+		w := request(handler, filter)
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		var res stremio.StreamHandlerResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
@@ -75,6 +83,12 @@ func TestP2PStreams(t *testing.T) {
 
 	for name, handler := range map[string]http.HandlerFunc{"fast": handleStream, "legacy": handleStreamLegacy} {
 		t.Run(name, func(t *testing.T) {
+			stremio_shared.P2PEnabled = false
+			w := request(handler, "")
+			require.Equal(t, http.StatusBadRequest, w.Code)
+			require.Contains(t, w.Body.String(), "P2P is not enabled")
+
+			stremio_shared.P2PEnabled = true
 			streams := getStreams(handler, "")
 			require.Len(t, streams, 3)
 			require.NotContains(t, streams[private].Description, "👤")
