@@ -103,6 +103,11 @@ func (ud *UserDataStores) Prepare(ctx *stremio_shared.Ctx) (err error, errField 
 		ud.stores = stores
 		ud.isStremThruStore = true
 	} else if storeCount == 1 && ud.Stores[0].Code.IsP2P() {
+		// Clients such as AIOStreams build this config themselves, so hiding
+		// the option on the configure page is not enough.
+		if !stremio_shared.P2PEnabled {
+			return errors.New("P2P is not enabled on this instance"), "store"
+		}
 		ud.stores = nil
 		ud.isP2P = true
 		return nil, ""
