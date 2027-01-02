@@ -31,14 +31,14 @@ func TestGetMatchLabPendingHashesUsesCursorAndRetries(t *testing.T) {
 
 	// Never-tried rows from the cursor come first; a full page of them
 	// leaves the due retry for later, so retries cannot starve new rows.
-	page, next, err := GetMatchLabPendingHashes("", 2)
+	page, next, err := GetMatchLabPendingHashes("", 2, false)
 	require.NoError(t, err)
 	require.Equal(t, []string{a, d}, pendingHashes(page))
 	require.Equal(t, d, next)
 
 	_, err = db.Exec("UPDATE torrent_info SET matchlab_mapped_at = "+db.CurrentTimestamp+" WHERE hash IN (?, ?)", a, d)
 	require.NoError(t, err)
-	page, next, err = GetMatchLabPendingHashes(next, 2)
+	page, next, err = GetMatchLabPendingHashes(next, 2, false)
 	require.NoError(t, err)
 	require.Equal(t, []string{e, c}, pendingHashes(page))
 	require.Equal(t, e, next)
@@ -46,10 +46,35 @@ func TestGetMatchLabPendingHashesUsesCursorAndRetries(t *testing.T) {
 	_, err = db.Exec("UPDATE torrent_info SET matchlab_mapped_at = "+db.CurrentTimestamp+" WHERE hash IN (?, ?)", c, e)
 	require.NoError(t, err)
 
-	page, next, err = GetMatchLabPendingHashes(next, 2)
+	page, next, err = GetMatchLabPendingHashes(next, 2, false)
 	require.NoError(t, err)
 	require.Empty(t, page)
 	require.Equal(t, e, next)
+}
+
+// New torrents without an ID come before those being matched again.
+func TestGetMatchLabPendingHashesWithoutIDs(t *testing.T) {
+	setupTestDB(t)
+	hash := func(digit string) string { return strings.Repeat(digit, 40) }
+	for _, digit := range []string{"1", "2", "3", "4", "5"} {
+		_, err := db.Exec("INSERT INTO torrent_info (hash, t_title, src, parser_input, parser_version) VALUES (?, 'T', 'dht', 'T', ?)",
+			hash(digit), matchlab.ParserVersion)
+		require.NoError(t, err)
+	}
+	_, err := db.Exec("INSERT INTO imdb_torrent (tid, hash) VALUES ('tt1', ?), ('', ?)", hash("1"), hash("2"))
+	require.NoError(t, err)
+	_, err = db.Exec("INSERT INTO anidb_torrent (tid, hash, s_type, s, ep_start, ep_end, eps) VALUES ('9541', ?, 'abs', 1, 1, 1, '')", hash("4"))
+	require.NoError(t, err)
+
+	page, next, err := GetMatchLabPendingHashes("", 1, true)
+	require.NoError(t, err)
+	require.Equal(t, []string{hash("2")}, pendingHashes(page))
+	page, next, err = GetMatchLabPendingHashes(next, 10, true)
+	require.NoError(t, err)
+	require.Equal(t, []string{hash("3"), hash("5")}, pendingHashes(page))
+	page, _, err = GetMatchLabPendingHashes(next, 10, true)
+	require.NoError(t, err)
+	require.Empty(t, page)
 }
 
 func pendingHashes(items []MatchLabPendingHash) []string {

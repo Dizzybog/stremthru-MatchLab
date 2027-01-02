@@ -16,6 +16,7 @@ import (
 	"github.com/MunifTanjim/stremthru/internal/db"
 	"github.com/MunifTanjim/stremthru/internal/logger"
 	"github.com/MunifTanjim/stremthru/internal/matchlab"
+	"github.com/MunifTanjim/stremthru/internal/torrent_info"
 	"github.com/pressly/goose/v3"
 	"github.com/stretchr/testify/require"
 )
@@ -95,7 +96,9 @@ func TestMatchLabQueueRunEndsAndBacksOffFailures(t *testing.T) {
 	unavailable := insertQueuedTorrent(t, "b", "Unavailable Title", nil)
 	dueRetry := insertQueuedTorrent(t, "c", "Good Retry 2019", db.Timestamp{Time: time.Now().Add(-time.Minute)})
 
-	require.NoError(t, runMatchLabQueue(logger.Scoped("test")))
+	done, err := runMatchLabQueue(logger.Scoped("test"), time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	require.True(t, done)
 
 	for _, hash := range append(good, dueRetry) {
 		mapped, _ := queueState(t, hash)
@@ -116,11 +119,42 @@ func TestMatchLabQueueRunEndsAndBacksOffFailures(t *testing.T) {
 	mu.Unlock()
 	require.Equal(t, 9, total)
 
-	require.NoError(t, runMatchLabQueue(logger.Scoped("test")))
+	_, err = runMatchLabQueue(logger.Scoped("test"), time.Now().Add(time.Hour))
+	require.NoError(t, err)
 	mu.Lock()
 	defer mu.Unlock()
 	for title, n := range calls {
 		require.Equal(t, 1, n, "a second run retries nothing early: %s", title)
+	}
+}
+
+// A torrent without an ID is matched before one that is matched again, and a
+// run past its deadline leaves the queue for the next round.
+func TestMatchLabQueueOrderAndDeadline(t *testing.T) {
+	setupMatchLabQueueDB(t)
+	calls, _ := fakeMatchLab(t)
+	again := insertQueuedTorrent(t, "1", "Good Again 2020", nil)
+	_, err := db.Exec("INSERT INTO imdb_torrent (tid, hash, uat) VALUES ('tt1', ?, '2020-01-01')", again)
+	require.NoError(t, err)
+	fresh := insertQueuedTorrent(t, "2", "Good New 2020", nil)
+
+	done, err := runMatchLabQueue(logger.Scoped("test"), time.Now())
+	require.NoError(t, err)
+	require.False(t, done)
+	require.Empty(t, calls)
+
+	// The new torrent is its own batch, so the other is not yet asked for.
+	page, _, err := torrent_info.GetMatchLabPendingHashes("", 200, true)
+	require.NoError(t, err)
+	require.Len(t, page, 1)
+	require.Equal(t, fresh, page[0].Hash)
+
+	done, err = runMatchLabQueue(logger.Scoped("test"), time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	require.True(t, done)
+	for _, hash := range []string{again, fresh} {
+		mapped, _ := queueState(t, hash)
+		require.True(t, mapped)
 	}
 }
 
