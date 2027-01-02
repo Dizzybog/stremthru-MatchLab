@@ -1050,12 +1050,13 @@ func upsertFingerprint(title string, size int64, private bool) uint64 {
 // those whose parser version matches versionCond. As one OR condition, it made
 // PostgreSQL read all of torrent_info on every run, even with nothing to parse:
 // it overestimates how many titles differ from their parser input. ORDER BY
-// created_at makes it use the partial index on unparsed torrents.
+// created_at makes it use the partial index on unparsed torrents. Newest first:
+// a reset puts old torrents back in this queue, and new ones must not wait.
 func unparsedQuery(versionCond, extraCond string) string {
 	columns := db.JoinColumnNames(Columns...)
 	from := "SELECT " + columns + " FROM " + TableName + " WHERE "
 	return "SELECT * FROM (" + from + Column.TorrentTitle + " != " + Column.ParserInput + extraCond +
-		" ORDER BY " + Column.CreatedAt + " LIMIT ?) changed" +
+		" ORDER BY " + Column.CreatedAt + " DESC LIMIT ?) changed" +
 		" UNION ALL SELECT * FROM (" + from + Column.TorrentTitle + " = " + Column.ParserInput +
 		" AND " + versionCond + extraCond + " LIMIT ?) outdated LIMIT ?"
 }
@@ -2190,12 +2191,18 @@ type MatchLabPendingHash struct {
 // New torrents go first: with a large backlog of no-match retries, retries
 // first would fill every batch and new torrents would never be mapped.
 //
+// With unidentified set, only never-tried rows without an IMDb or AniDB ID are
+// returned, so that a rematch, whose rows keep their old IDs, can wait.
+//
 // Each half has its own partial index (pending_unmapped, pending_retry), so
 // rows waiting for a future retry and rows already mapped are never scanned.
 // Both index predicates are IS NULL tests only: Postgres must be able to
 // prove them from the query, or it walks the whole table.
-func GetMatchLabPendingHashes(after string, limit int) ([]MatchLabPendingHash, string, error) {
+func GetMatchLabPendingHashes(after string, limit int, unidentified bool) ([]MatchLabPendingHash, string, error) {
 	limit = max(1, min(limit, 500))
+	if unidentified {
+		return getMatchLabUnidentifiedHashes(after, limit)
+	}
 	hashes, err := queryMatchLabPending(
 		"SELECT hash, matchlab_file_revision FROM torrent_info "+
 			"WHERE matchlab_mapped_at IS NULL AND matchlab_retry_at IS NULL AND t_title = parser_input "+
@@ -2224,6 +2231,38 @@ func GetMatchLabPendingHashes(after string, limit int) ([]MatchLabPendingHash, s
 		retries[i].Retry = true
 	}
 	return append(hashes, retries...), after, nil
+}
+
+// getMatchLabUnidentifiedHashes reads one page of never-tried rows and keeps
+// those without an ID. IDs and title are checked per row instead of filtered on
+// in SQL: behind a large rematch, one query would otherwise walk all of it.
+func getMatchLabUnidentifiedHashes(after string, limit int) ([]MatchLabPendingHash, string, error) {
+	rows, err := db.Query(
+		"SELECT hash, matchlab_file_revision, t_title != parser_input OR "+
+			"EXISTS (SELECT 1 FROM imdb_torrent i WHERE i.hash = torrent_info.hash AND i.tid != '') OR "+
+			"EXISTS (SELECT 1 FROM anidb_torrent a WHERE a.hash = torrent_info.hash AND a.tid != '') "+
+			"FROM torrent_info "+
+			"WHERE matchlab_mapped_at IS NULL AND matchlab_retry_at IS NULL "+
+			"AND parser_version = ? AND hash > ? ORDER BY hash LIMIT ?",
+		matchlab.ParserVersion, after, 5000,
+	)
+	if err != nil {
+		return nil, after, err
+	}
+	defer rows.Close()
+	hashes := []MatchLabPendingHash{}
+	for len(hashes) < limit && rows.Next() {
+		var item MatchLabPendingHash
+		var skip bool
+		if err := rows.Scan(&item.Hash, &item.FileRevision, &skip); err != nil {
+			return nil, after, err
+		}
+		after = item.Hash
+		if !skip {
+			hashes = append(hashes, item)
+		}
+	}
+	return hashes, after, rows.Err()
 }
 
 // queryMatchLabPending reads (hash, matchlab_file_revision) rows.

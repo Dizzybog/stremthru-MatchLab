@@ -774,28 +774,40 @@ func matchLabRunContinues(freshInPass int) bool {
 // executor. It does not require local IMDb or AniDB datasets to have synced.
 func InitMapMatchLabTorrentWorker(conf *WorkerConfig) *Worker {
 	conf.Executor = func(w *Worker) error {
-		if err := matchlab.Default.Health(context.Background()); err != nil {
-			return err
+		for {
+			if err := matchlab.Default.Health(context.Background()); err != nil {
+				return err
+			}
+			done, err := runMatchLabQueue(w.Log, time.Now().Add(30*time.Minute))
+			if done || err != nil {
+				return err
+			}
+			w.Log.Info("pausing for a minute, more torrents are waiting")
+			time.Sleep(1 * time.Minute)
 		}
-		return runMatchLabQueue(w.Log)
 	}
 	return NewWorker(conf)
 }
 
-// runMatchLabQueue maps pending torrents until the queue has no new work.
-func runMatchLabQueue(log *logger.Logger) error {
+// runMatchLabQueue maps pending torrents until the queue has no new work, and
+// then returns true, or until the deadline. New torrents without an IMDb or
+// AniDB ID go first, so that rematching others does not delay them.
+func runMatchLabQueue(log *logger.Logger, deadline time.Time) (bool, error) {
 	// Each pass walks the queue once in hash order. A pass that mapped a
 	// new torrent starts another, which picks up torrents queued meanwhile
 	// behind the cursor; the run ends after a pass without new torrents.
 	// A hash is tried at most once per run, so a torrent whose result
 	// cannot be saved never keeps the run alive.
-	after, freshInPass := "", 0
+	after, freshInPass, unidentified := "", 0, true
 	tried := map[string]struct{}{}
 	for {
 		db.WaitForMaintenance()
-		pending, next, err := torrent_info.GetMatchLabPendingHashes(after, 200)
+		if !time.Now().Before(deadline) {
+			return false, nil
+		}
+		pending, next, err := torrent_info.GetMatchLabPendingHashes(after, 200, unidentified)
 		if err != nil {
-			return err
+			return false, err
 		}
 		cursorMoved := next != after
 		after = next
@@ -809,10 +821,14 @@ func runMatchLabQueue(log *logger.Logger) error {
 			if cursorMoved {
 				continue
 			}
-			if after == "" || !matchLabRunContinues(freshInPass) {
-				return nil
+			if unidentified {
+				after, unidentified = "", false
+				continue
 			}
-			after, freshInPass = "", 0
+			if after == "" || !matchLabRunContinues(freshInPass) {
+				return true, nil
+			}
+			after, freshInPass, unidentified = "", 0, true
 			continue
 		}
 		hashes := make([]string, len(batch))
@@ -822,11 +838,11 @@ func runMatchLabQueue(log *logger.Logger) error {
 		}
 		tInfos, err := torrent_info.GetByHashes(hashes)
 		if err != nil {
-			return err
+			return false, err
 		}
 		allFiles, err := torrent_stream.GetFilesByHashes(hashes)
 		if err != nil {
-			return err
+			return false, err
 		}
 		// Parallelism is deliberately capped below the HTTP client's own
 		// in-flight request limit. Work stays bounded even for large packs.
@@ -872,7 +888,7 @@ func runMatchLabQueue(log *logger.Logger) error {
 			// Continue past isolated bad torrents, but halt a systemic
 			// outage before bombarding the external service.
 			if len(errs)*3 >= len(hashes) {
-				return errors.Join(errs...)
+				return false, errors.Join(errs...)
 			}
 		}
 		log.Info("processed torrents through MatchLab",
